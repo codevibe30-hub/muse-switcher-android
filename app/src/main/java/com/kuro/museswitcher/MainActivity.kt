@@ -54,6 +54,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var akunCookie: Site? = null
+
+    private val eksporCookie = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        val akun = akunCookie ?: return@registerForActivityResult
+        if (uri == null) return@registerForActivityResult
+        runCatching {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(Jaringan.eksporCookie(akun).toByteArray(Charsets.UTF_8))
+            }
+            Toast.makeText(this, "Cookie ${akun.name} tereksport. Berkas ini setara kunci login, simpan baik-baik.", Toast.LENGTH_LONG).show()
+        }.onFailure {
+            Toast.makeText(this, "Ekspor cookie gagal", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val imporCookie = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        val akun = akunCookie ?: return@registerForActivityResult
+        if (uri == null) return@registerForActivityResult
+        runCatching {
+            val mentah = contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
+                ?: error("kosong")
+            val jumlah = Jaringan.imporCookie(akun, mentah)
+            Toast.makeText(this, "$jumlah cookie terpasang ke ${akun.name}", Toast.LENGTH_LONG).show()
+        }.onFailure {
+            Toast.makeText(this, "Berkas cookie tidak terbaca", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private val imporCadangan = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -78,6 +110,11 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         sites = SiteStore.load(this)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
         setContentView(buildUi())
         renderList()
     }
@@ -96,10 +133,16 @@ class MainActivity : AppCompatActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16f), dp(14f), dp(16f), dp(6f))
+            background = Design.rounded(this@MainActivity, Design.CHROME_BG, 0f)
+            setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
         }
+        val brandMark = Design.centerText(this, "M", 14f, Color.WHITE, Typeface.BOLD).apply {
+            background = Design.primaryButton(this@MainActivity)
+        }
+        header.addView(brandMark, LinearLayout.LayoutParams(dp(28f), dp(28f)))
         header.addView(
-            Design.text(this, "Muse Switcher", 20f, Design.TEXT_MAIN, Typeface.BOLD),
+            Design.text(this, "Muse Switcher", 15f, Design.TEXT_MAIN, Typeface.BOLD)
+                .apply { setPadding(dp(9f), 0, 0, 0) },
             LinearLayout.LayoutParams(0, -2, 1f)
         )
         val cadanganBtn = Design.centerText(this, "Cadangan", 13f, Design.PRIMARY, Typeface.BOLD).apply {
@@ -109,8 +152,8 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { showCadangan() }
         }
         header.addView(cadanganBtn)
-        val addBtn = Design.centerText(this, "+  Akun", 13.5f, Color.WHITE, Typeface.BOLD).apply {
-            background = Design.pill(this@MainActivity, Design.PRIMARY)
+        val addBtn = Design.centerText(this, "+ Tambah Akun", 13f, Color.WHITE, Typeface.BOLD).apply {
+            background = Design.primaryButton(this@MainActivity)
             setPadding(dp(16f), dp(9f), dp(16f), dp(9f))
             isClickable = true
             setOnClickListener { showSiteSheet(null) }
@@ -120,18 +163,46 @@ class MainActivity : AppCompatActivity() {
         header.addView(addBtn, addParams)
         column.addView(header)
 
-        column.addView(Design.text(
-            this, "Banyak akun Muse, tiap akun sesi loginnya terpisah. Ketuk akun untuk membuka, ganti akun dari dalam layar akun.",
-            13f, Design.TEXT_SUB
-        ).apply { setPadding(dp(16f), 0, dp(16f), dp(10f)) })
+        val garisChrome = View(this).apply { setBackgroundColor(Design.BORDER) }
+        column.addView(garisChrome, LinearLayout.LayoutParams(-1, dp(1f)))
+
+        // Segmented workspace switcher ala topbar desktop
+        val segWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+        }
+        val seg = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = Design.rounded(this@MainActivity, Design.SEG_TRACK, 11f, Design.BORDER)
+            setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
+        }
+        fun segItem(teks: String, aktif: Boolean, tujuan: Class<*>?) =
+            Design.centerText(this, teks, 12.5f,
+                if (aktif) Design.PRIMARY else Design.TEXT_SUB,
+                if (aktif) Typeface.BOLD else Typeface.NORMAL).apply {
+                if (aktif) background =
+                    Design.rounded(this@MainActivity, Design.PANEL_BG, 8f, Design.BORDER)
+                setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
+                isClickable = true
+                setOnClickListener {
+                    if (tujuan != null) startActivity(Intent(this@MainActivity, tujuan))
+                }
+            }
+        seg.addView(segItem("▦ Ruang Kerja", true, null))
+        seg.addView(segItem("💬 Grup Chat", false, GrupActivity::class.java))
+        seg.addView(segItem("☆ Skill", false, SkillActivity::class.java))
+        seg.addView(segItem("⚙ Atur", false, PengaturanActivity::class.java))
+        segWrap.addView(seg)
+        column.addView(segWrap)
 
         val cari = EditText(this).apply {
-            hint = "Cari akun…"
+            hint = "⌕  Saring akun / alamat / label…"
             setTextColor(Design.TEXT_MAIN)
             setHintTextColor(Design.TEXT_MUTED)
             textSize = 14f
             isSingleLine = true
-            background = Design.rounded(this@MainActivity, Color.argb(200, 255, 255, 255), 14f, Design.GLASS_BORDER)
+            background = Design.rounded(this@MainActivity, Design.PANEL_BG, 10f, Design.BORDER)
             setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun afterTextChanged(t: android.text.Editable?) {
@@ -162,7 +233,7 @@ class MainActivity : AppCompatActivity() {
         scrollInner.addView(emptyBox)
         listBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12f), 0, dp(12f), dp(110f))
+            setPadding(dp(12f), 0, dp(12f), dp(64f))
         }
         scrollInner.addView(listBox)
         scroll.addView(scrollInner)
@@ -170,26 +241,23 @@ class MainActivity : AppCompatActivity() {
 
         val capsule = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = Design.pill(this@MainActivity, Design.GLASS_STRONG, Design.GLASS_BORDER)
-            elevation = dp(8f).toFloat()
-            setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
+            gravity = Gravity.CENTER_VERTICAL
+            background = Design.rounded(this@MainActivity, Design.CHROME_BG, 0f)
+            setPadding(dp(14f), dp(9f), dp(14f), dp(9f))
         }
-        val capsuleBtn = Design.centerText(this, "+  Tambah Akun Muse", 14f, Design.PRIMARY, Typeface.BOLD).apply {
-            background = Design.pill(this@MainActivity, Color.argb(31, 0, 100, 224))
-            setPadding(dp(28f), dp(12f), dp(28f), dp(12f))
-            isClickable = true
-            setOnClickListener { showSiteSheet(null) }
-        }
-        capsule.addView(capsuleBtn)
-        val capsuleParams = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        capsuleParams.bottomMargin = dp(16f)
+        capsule.addView(Design.centerText(this, "v1.1.0", 11.5f, Design.TEXT_SUB, Typeface.BOLD).apply {
+            background = Design.rounded(this@MainActivity, Design.PANEL_BG, 8f, Design.BORDER)
+            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+        })
+        capsule.addView(Design.text(this, "Akun terisolasi · sesi terpisah", 11.5f, Design.TEXT_MUTED)
+            .apply { setPadding(dp(10f), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+        val capsuleParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
         root.addView(capsule, capsuleParams)
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             column.setPadding(0, bars.top, 0, 0)
-            capsuleParams.bottomMargin = bars.bottom + dp(14f)
+            capsule.setPadding(dp(14f), dp(9f), dp(14f), bars.bottom + dp(9f))
             capsule.layoutParams = capsuleParams
             insets
         }
@@ -210,58 +278,173 @@ class MainActivity : AppCompatActivity() {
         for (site in tampil) listBox.addView(siteRow(site))
     }
 
+    /** Kartu akun ala sidebar desktop: avatar + nama + alamat, kotak kuota
+     *  dengan bar, badge status, baris Atur di bawah. */
     private fun siteRow(site: Site): View {
+        val indeks = sites.indexOf(site) + 1
         val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             background = Design.glassCard(this@MainActivity, 16f)
-            elevation = dp(2f).toFloat()
-            setPadding(dp(14f), dp(11f), dp(8f), dp(11f))
+            elevation = dp(1f).toFloat()
+            setPadding(dp(14f), dp(12f), dp(14f), dp(10f))
             isClickable = true
             setOnClickListener { openSite(site) }
             setOnLongClickListener { showSiteActions(site); true }
+            val params = LinearLayout.LayoutParams(-1, -2)
+            params.bottomMargin = dp(10f)
+            layoutParams = params
         }
-        val params = LinearLayout.LayoutParams(-1, -2)
-        params.bottomMargin = dp(8f)
-        row.layoutParams = params
-
-        val initial = site.name.trim().firstOrNull()?.uppercase() ?: "?"
-        val avatar = Design.centerText(this, initial, 17f, Color.WHITE, Typeface.BOLD).apply {
-            background = Design.rounded(this@MainActivity, Design.PRIMARY, 12f)
+        val kepala = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        row.addView(avatar, LinearLayout.LayoutParams(dp(44f), dp(44f)))
-
+        val warnaAvatar = listOf(
+            Color.parseColor("#0064E0"), Color.parseColor("#0E9F6E"),
+            Color.parseColor("#D92D4B"), Color.parseColor("#7C3AED"),
+            Color.parseColor("#C27803"), Color.parseColor("#0891B2")
+        )[kotlin.math.abs(site.name.hashCode()) % 6]
+        val avatarWrap = FrameLayout(this)
+        val avatar = Design.centerText(this,
+            site.name.trim().firstOrNull()?.uppercase() ?: "?",
+            16f, Color.WHITE, Typeface.BOLD).apply {
+            background = Design.lingkaran(warnaAvatar)
+        }
+        avatarWrap.addView(avatar, FrameLayout.LayoutParams(dp(40f), dp(40f)))
+        val titik = View(this).apply { background = Design.lingkaran(Design.ONLINE, Color.WHITE) }
+        val titikParams = FrameLayout.LayoutParams(dp(11f), dp(11f), Gravity.BOTTOM or Gravity.END)
+        avatarWrap.addView(titik, titikParams)
+        kepala.addView(avatarWrap, LinearLayout.LayoutParams(dp(40f), dp(40f)))
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(11f), 0, dp(6f), 0)
         }
-        texts.addView(Design.text(
-            this, (if (site.disematkan) "📌 " else "") + site.name,
-            14.5f, Design.TEXT_MAIN, Typeface.BOLD
-        ).apply {
+        val barisNama = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        barisNama.addView(Design.text(this,
+            (if (site.disematkan) "📌 " else "") + site.name,
+            14.5f, Design.TEXT_MAIN, Typeface.BOLD).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
-        val rincian = buildString {
-            append(SiteStore.hostOf(site.url))
-            if (site.proxy.isNotBlank()) append("  ·  proksi")
-            if (site.zonaWaktu.isNotBlank()) append("  ·  ").append(site.zonaWaktu)
-            if (site.catatanKuota.isNotBlank()) append("\nKuota: ").append(site.catatanKuota)
+        if (site.persetujuanOtomatis) {
+            barisNama.addView(Design.badge(this, "Otomatis", Design.WARN, Design.WARN_SOFT)
+                .apply {
+                    val p = LinearLayout.LayoutParams(-2, -2)
+                    p.leftMargin = dp(7f)
+                    layoutParams = p
+                })
         }
-        texts.addView(Design.text(this, rincian, 12.5f, Design.TEXT_SUB).apply {
-            maxLines = 2
+        texts.addView(barisNama)
+        texts.addView(Design.text(this, SiteStore.hostOf(site.url), 12f, Design.TEXT_MUTED).apply {
+            maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(2f), 0, 0)
         })
-        row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        kepala.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        kepala.addView(Design.centerText(this, "#$indeks", 11f, Design.TEXT_MUTED, Typeface.BOLD).apply {
+            background = Design.rounded(this@MainActivity, Design.PANEL_SUBTLE, 6f, Design.BORDER)
+            setPadding(dp(7f), dp(3f), dp(7f), dp(3f))
+        })
+        row.addView(kepala)
 
-        val more = Design.centerText(this, "···", 18f, Design.TEXT_MUTED, Typeface.BOLD).apply {
-            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
-            isClickable = true
-            setOnClickListener { showSiteActions(site) }
+        // Kotak kuota panel-subtle dengan bar gradasi, seperti desktop
+        val teksKuota = site.kuotaOtomatis.ifBlank { site.catatanKuota }
+        if (teksKuota.isNotBlank()) {
+            val persen = Regex("(\\d{1,3})\\s*%").find(teksKuota)
+                ?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
+            val kotak = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = Design.rounded(this@MainActivity, Design.PANEL_SUBTLE, 12f, Design.BORDER)
+                setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+                val p = LinearLayout.LayoutParams(-1, -2)
+                p.topMargin = dp(11f)
+                layoutParams = p
+            }
+            val barisKuota = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            barisKuota.addView(Design.text(this, "Kuota", 12f, Design.TEXT_SUB),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            barisKuota.addView(Design.text(this,
+                if (persen != null) "$persen% terpakai" else teksKuota,
+                12f, Design.TEXT_MAIN, Typeface.BOLD).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            kotak.addView(barisKuota)
+            if (persen != null) {
+                val rel = FrameLayout(this).apply {
+                    background = Design.rounded(this@MainActivity,
+                        Color.parseColor("#E8E4DA"), 999f)
+                    val p = LinearLayout.LayoutParams(-1, dp(6f))
+                    p.topMargin = dp(8f)
+                    layoutParams = p
+                }
+                val isiBar = View(this).apply {
+                    background = GradientDrawableKuota(persen)
+                }
+                rel.post {
+                    val lebar = (rel.width * persen / 100).coerceAtLeast(dp(6f))
+                    isiBar.layoutParams = FrameLayout.LayoutParams(lebar, -1)
+                }
+                rel.addView(isiBar, FrameLayout.LayoutParams(dp(6f), -1))
+                kotak.addView(rel)
+            }
+            if (persen != null && teksKuota.length > 12) {
+                kotak.addView(Design.text(this, teksKuota, 11.5f, Design.TEXT_MUTED).apply {
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, dp(7f), 0, 0)
+                })
+            }
+            row.addView(kotak)
         }
-        row.addView(more)
+
+        // Badge + baris Atur bawah kartu, seperti desktop
+        val bawah = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10f), 0, 0)
+        }
+        bawah.addView(Design.badge(this, "Daring", Design.ONLINE, Design.ONLINE_SOFT))
+        if (site.proxy.isNotBlank()) {
+            bawah.addView(Design.badge(this, "Proksi", Design.PRIMARY, Design.PRIMARY_SOFT)
+                .apply {
+                    val p = LinearLayout.LayoutParams(-2, -2)
+                    p.leftMargin = dp(6f)
+                    layoutParams = p
+                })
+        }
+        bawah.addView(View(this), LinearLayout.LayoutParams(0, -2, 1f))
+        bawah.addView(Design.text(this, "⚙ Atur", 12f, Design.TEXT_SUB, Typeface.BOLD).apply {
+            isClickable = true
+            setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
+            setOnClickListener { showSiteActions(site) }
+        })
+        bawah.addView(Design.text(this, "Buka →", 12f, Design.PRIMARY, Typeface.BOLD).apply {
+            isClickable = true
+            setPadding(dp(8f), dp(6f), 0, dp(6f))
+            setOnClickListener { openSite(site) }
+        })
+        row.addView(bawah)
         return row
+    }
+
+    private fun GradientDrawableKuota(persen: Int): android.graphics.drawable.GradientDrawable {
+        val warna = when {
+            persen >= 90 -> intArrayOf(Color.parseColor("#F43F5E"), Color.parseColor("#E11D48"))
+            persen >= 70 -> intArrayOf(Color.parseColor("#F59E0B"), Color.parseColor("#EA580C"))
+            else -> intArrayOf(Color.parseColor("#0059D6"), Color.parseColor("#1A7EFF"))
+        }
+        return android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, warna
+        ).apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(999f).toFloat()
+        }
     }
 
     private fun openSite(site: Site) {
@@ -287,6 +470,11 @@ class MainActivity : AppCompatActivity() {
             pilihan.add("Salin konteks serah-terima")
             pilihan.add("Serahkan konteks ke akun lain")
         }
+        pilihan.add("Ekspor cookie akun ini")
+        pilihan.add("Impor cookie ke akun ini")
+        pilihan.add("Tempel cookie ke akun ini")
+        pilihan.add(if (site.persetujuanOtomatis)
+            "Matikan persetujuan otomatis" else "Nyalakan persetujuan otomatis")
         pilihan.add("Hapus akun")
         AlertDialog.Builder(this)
             .setTitle(site.name)
@@ -301,6 +489,24 @@ class MainActivity : AppCompatActivity() {
                     "Salin konteks serah-terima" ->
                         salin(site.konteks, "Konteks tersalin, tempel di akun tujuan")
                     "Serahkan konteks ke akun lain" -> serahkanKonteks(site)
+                    "Ekspor cookie akun ini" -> {
+                        akunCookie = site
+                        eksporCookie.launch("cookie-${site.name}.json")
+                    }
+                    "Impor cookie ke akun ini" -> {
+                        akunCookie = site
+                        imporCookie.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    }
+                    "Tempel cookie ke akun ini" -> tempelCookie(site)
+                    "Nyalakan persetujuan otomatis", "Matikan persetujuan otomatis" -> {
+                        site.persetujuanOtomatis = !site.persetujuanOtomatis
+                        SiteStore.save(this, sites); renderList()
+                        Toast.makeText(this,
+                            if (site.persetujuanOtomatis)
+                                "Persetujuan otomatis ${site.name} menyala"
+                            else "Persetujuan otomatis ${site.name} mati",
+                            Toast.LENGTH_LONG).show()
+                    }
                     "Hapus akun" -> confirmDelete(site)
                 }
             }
@@ -321,6 +527,27 @@ class MainActivity : AppCompatActivity() {
                 SiteStore.save(this, sites)
                 salin(dari.konteks, "Konteks tersalin, membuka ${ke.name}")
                 openSite(ke)
+            }
+            .show()
+    }
+
+    private fun tempelCookie(site: Site) {
+        val input = EditText(this).apply {
+            hint = "nama=nilai; nama2=nilai2"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 4
+            gravity = Gravity.TOP or Gravity.START
+            setPadding(dp(20f), dp(14f), dp(20f), dp(14f))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Tempel cookie ke ${site.name}")
+            .setMessage("Cookie yang ditempel langsung dipasang ke sesi akun ini.")
+            .setView(input)
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Pasang") { _, _ ->
+                val jumlah = Jaringan.imporCookie(site, input.text.toString())
+                Toast.makeText(this, "$jumlah cookie terpasang ke ${site.name}",
+                    Toast.LENGTH_LONG).show()
             }
             .show()
     }
@@ -363,7 +590,7 @@ class MainActivity : AppCompatActivity() {
                     dp(24f).toFloat(), dp(24f).toFloat(), dp(24f).toFloat(), dp(24f).toFloat(),
                     0f, 0f, 0f, 0f
                 )
-                setColor(Color.argb(242, 255, 255, 255))
+                setColor(Design.PANEL_BG)
                 setStroke(dp(1f), Design.GLASS_BORDER)
             }
             addView(isi)
@@ -447,7 +674,7 @@ class MainActivity : AppCompatActivity() {
                 setHintTextColor(Design.TEXT_MUTED)
                 textSize = 14f
                 this.inputType = inputType
-                background = Design.rounded(this@MainActivity, Color.argb(242, 248, 250, 252), 12f, Design.INNER_BORDER)
+                background = Design.rounded(this@MainActivity, Design.PANEL_BG, 10f, Design.BORDER)
                 setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
                 isSingleLine = !banyakBaris
                 if (banyakBaris) {
@@ -488,6 +715,20 @@ class MainActivity : AppCompatActivity() {
             banyakBaris = true
         )
 
+        val saklarPersetujuan = android.widget.Switch(this).apply {
+            text = "Persetujuan otomatis akun ini"
+            textSize = 13.5f
+            setTextColor(Design.TEXT_MAIN)
+            isChecked = existing?.persetujuanOtomatis ?: false
+            val p = LinearLayout.LayoutParams(-1, -2)
+            p.bottomMargin = dp(14f)
+            layoutParams = p
+        }
+        isi.addView(saklarPersetujuan)
+        isi.addView(Design.text(this,
+            "Bila menyala, permintaan persetujuan di akun ini disetujui sendiri tanpa ditanya. Bawaan mati.",
+            12f, Design.TEXT_SUB).apply { setPadding(0, 0, 0, dp(14f)) })
+
         nameInputRef = nameInput
         val bulkContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         bulkBox = bulkContainer
@@ -521,7 +762,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { dialog.dismiss() }
         }
         val saveBtn = Design.centerText(this, "Simpan", 13.5f, Color.WHITE, Typeface.BOLD).apply {
-            background = Design.pill(this@MainActivity, Design.PRIMARY)
+            background = Design.primaryButton(this@MainActivity)
             setPadding(dp(26f), dp(11f), dp(26f), dp(11f))
             isClickable = true
             setOnClickListener {
@@ -545,11 +786,13 @@ class MainActivity : AppCompatActivity() {
                     }
                     val start = SiteStore.nextBulkStart(sites, name)
                     for (i in 0 until count) {
-                        sites.add(Site(SiteStore.newId(), "$name ${start + i}", url, proxy, zona, kuota, konteks))
+                        sites.add(Site(SiteStore.newId(), "$name ${start + i}", url, proxy, zona, kuota, konteks,
+                            persetujuanOtomatis = saklarPersetujuan.isChecked))
                     }
                     Toast.makeText(this@MainActivity, "$count akun dibuat", Toast.LENGTH_SHORT).show()
                 } else if (existing == null) {
-                    sites.add(Site(SiteStore.newId(), name, url, proxy, zona, kuota, konteks))
+                    sites.add(Site(SiteStore.newId(), name, url, proxy, zona, kuota, konteks,
+                        persetujuanOtomatis = saklarPersetujuan.isChecked))
                 } else {
                     existing.name = name
                     existing.url = url
@@ -557,6 +800,7 @@ class MainActivity : AppCompatActivity() {
                     existing.zonaWaktu = zona
                     existing.catatanKuota = kuota
                     existing.konteks = konteks
+                    existing.persetujuanOtomatis = saklarPersetujuan.isChecked
                 }
                 SiteStore.save(this@MainActivity, sites)
                 renderList()

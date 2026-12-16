@@ -40,6 +40,12 @@ import androidx.webkit.WebViewFeature
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import java.util.concurrent.Executors
+import android.os.Handler
+import android.os.Looper
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import androidx.core.app.NotificationCompat
+import org.json.JSONObject
 
 /**
  * Layar situs full screen. Isolasi sesi memakai AndroidX WebKit
@@ -137,12 +143,12 @@ class SiteActivity : AppCompatActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = Design.glassCard(this@SiteActivity, 0f, strong = true)
+            background = Design.rounded(this@SiteActivity, Design.CHROME_BG, 0f)
             setPadding(Design.dp(this@SiteActivity, 8f), Design.dp(this@SiteActivity, 8f),
                 Design.dp(this@SiteActivity, 8f), Design.dp(this@SiteActivity, 8f))
         }
         val backBtn = Design.centerText(this, "‹  Akun", 14f, Design.PRIMARY, android.graphics.Typeface.BOLD).apply {
-            background = Design.pill(this@SiteActivity, Color.argb(31, 0, 100, 224))
+            background = Design.pill(this@SiteActivity, Design.PRIMARY_SOFT)
             setPadding(Design.dp(this@SiteActivity, 16f), Design.dp(this@SiteActivity, 9f),
                 Design.dp(this@SiteActivity, 16f), Design.dp(this@SiteActivity, 9f))
             isClickable = true
@@ -156,13 +162,21 @@ class SiteActivity : AppCompatActivity() {
         }
         bar.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
         val gantiBtn = Design.centerText(this, "Ganti Akun", 13f, Color.WHITE, android.graphics.Typeface.BOLD).apply {
-            background = Design.pill(this@SiteActivity, Design.PRIMARY)
+            background = Design.primaryButton(this@SiteActivity)
             setPadding(Design.dp(this@SiteActivity, 14f), Design.dp(this@SiteActivity, 9f),
                 Design.dp(this@SiteActivity, 14f), Design.dp(this@SiteActivity, 9f))
             isClickable = true
             setOnClickListener { showGantiAkun() }
         }
         bar.addView(gantiBtn)
+        val skillBtn = Design.centerText(this, "Skill", 13f, Design.PRIMARY, android.graphics.Typeface.BOLD).apply {
+            background = Design.pill(this@SiteActivity, Design.ITEM_BG, Design.INNER_BORDER)
+            setPadding(Design.dp(this@SiteActivity, 12f), Design.dp(this@SiteActivity, 9f),
+                Design.dp(this@SiteActivity, 12f), Design.dp(this@SiteActivity, 9f))
+            isClickable = true
+            setOnClickListener { sisipkanSkill() }
+        }
+        bar.addView(skillBtn)
         val reloadBtn = Design.centerText(this, "↻", 17f, Design.TEXT_SUB, android.graphics.Typeface.BOLD).apply {
             background = Design.pill(this@SiteActivity, Design.ITEM_BG, Design.INNER_BORDER)
             setPadding(Design.dp(this@SiteActivity, 14f), Design.dp(this@SiteActivity, 7f),
@@ -208,6 +222,7 @@ class SiteActivity : AppCompatActivity() {
         terapkanProksi(akun?.proxy ?: "")
         if (savedInstanceState == null) webView.loadUrl(siteUrl)
         else webView.restoreState(savedInstanceState)
+        mulaiPemantau()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -256,6 +271,10 @@ class SiteActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 profileCookies.flush()
                 terapkanZonaWaktu(view)
+                if (!isPopup) {
+                    suntikPlugin(view)
+                    periksaKuota(view)
+                }
             }
         }
 
@@ -420,6 +439,185 @@ class SiteActivity : AppCompatActivity() {
         view.evaluateJavascript(js, null)
     }
 
+
+    // ---------- Pemantau persetujuan + kuota ----------
+    private val penangan = Handler(Looper.getMainLooper())
+    private var relayIdMenunggu: String? = null
+    private var relayTerakhirMinta: Long = 0L
+    private var kuotaTerakhirCek: Long = 0L
+
+    private val putaranPemantau = object : Runnable {
+        override fun run() {
+            if (::webView.isInitialized) periksaPersetujuan(webView)
+            penangan.postDelayed(this, 2000)
+        }
+    }
+
+    private fun mulaiPemantau() {
+        penangan.removeCallbacks(putaranPemantau)
+        penangan.postDelayed(putaranPemantau, 3000)
+    }
+
+    /**
+     * Cari tombol persetujuan di halaman. Bila persetujuan otomatis akun ini
+     * menyala, tombol setuju diklik sendiri. Bila mati tapi relay aktif,
+     * permintaan dikirim ke relay dan keputusan jarak jauh diterapkan.
+     * Selector teks ini BELUM teruji di halaman Muse asli.
+     */
+    private fun periksaPersetujuan(view: WebView) {
+        val js = "(function(){var kataSetuju=['setuju','izinkan','approve','allow','konfirmasi','ya, lanjutkan','lanjutkan'];" +
+            "var kataTolak=['tolak','batalkan','reject','deny','jangan izinkan'];" +
+            "var tombol=[].slice.call(document.querySelectorAll('button,[role=button]'));" +
+            "function cocok(daftar){for(var i=0;i<tombol.length;i++){var t=(tombol[i].innerText||'').trim().toLowerCase();" +
+            "if(t&&t.length<40&&daftar.indexOf(t)>=0&&tombol[i].offsetParent!==null)return t;}return '';}" +
+            "return JSON.stringify({setuju:cocok(kataSetuju),tolak:cocok(kataTolak)," +
+            "judul:(document.title||'').slice(0,120)});})();"
+        view.evaluateJavascript(js) { hasil ->
+            val teksJson = runCatching {
+                JSONObject("{\"x\":" + (hasil ?: "null") + "}").optString("x")
+            }.getOrDefault("")
+            val o = runCatching { JSONObject(teksJson) }.getOrNull()
+                ?: return@evaluateJavascript
+            val adaSetuju = o.optString("setuju").isNotBlank()
+            if (!adaSetuju) { relayIdMenunggu = null; return@evaluateJavascript }
+            val akunIni = akun ?: return@evaluateJavascript
+            if (akunIni.persetujuanOtomatis) {
+                klikTombol(view, setuju = true)
+                beriTahu("Persetujuan otomatis", "Akun ${akunIni.name}: permintaan disetujui sendiri")
+                return@evaluateJavascript
+            }
+            if (!FiturStore.getRelayAktif(this)) return@evaluateJavascript
+            val sekarang = System.currentTimeMillis()
+            val idMenunggu = relayIdMenunggu
+            if (idMenunggu == null) {
+                if (sekarang - relayTerakhirMinta < 30000) return@evaluateJavascript
+                relayTerakhirMinta = sekarang
+                Thread {
+                    val id = runCatching {
+                        Jaringan.relayMinta(this, akunIni.name, o.optString("judul"))
+                    }.getOrNull()
+                    if (id != null) {
+                        relayIdMenunggu = id
+                        runOnUiThread {
+                            beriTahu("Persetujuan menunggu",
+                                "Akun ${akunIni.name} minta persetujuan, putuskan lewat relay")
+                        }
+                    }
+                }.start()
+            } else {
+                Thread {
+                    val keputusan = runCatching { Jaringan.relayKeputusan(this, idMenunggu) }
+                        .getOrDefault("menunggu")
+                    if (keputusan == "setuju" || keputusan == "tolak") {
+                        relayIdMenunggu = null
+                        runOnUiThread {
+                            klikTombol(view, setuju = keputusan == "setuju")
+                            beriTahu("Keputusan relay",
+                                "Akun ${akunIni.name}: " + if (keputusan == "setuju") "disetujui" else "ditolak")
+                        }
+                    }
+                }.start()
+            }
+        }
+    }
+
+    private fun klikTombol(view: WebView, setuju: Boolean) {
+        val daftar = if (setuju)
+            "['setuju','izinkan','approve','allow','konfirmasi','ya, lanjutkan','lanjutkan']"
+        else "['tolak','batalkan','reject','deny','jangan izinkan']"
+        val js = "(function(){var daftar=$daftar;" +
+            "var tombol=[].slice.call(document.querySelectorAll('button,[role=button]'));" +
+            "for(var i=0;i<tombol.length;i++){var t=(tombol[i].innerText||'').trim().toLowerCase();" +
+            "if(t&&daftar.indexOf(t)>=0&&tombol[i].offsetParent!==null){tombol[i].click();return 'klik';}}return '';})();"
+        view.evaluateJavascript(js, null)
+    }
+
+    /**
+     * Pantau kuota otomatis: pindai teks halaman akun yang sudah login untuk
+     * pola persen + kata kuota/sisa/reset. Probe ini BELUM teruji di halaman
+     * Muse asli; bila tidak ketemu, catatan kuota manual tetap dipakai.
+     */
+    private fun periksaKuota(view: WebView) {
+        val sekarang = System.currentTimeMillis()
+        if (sekarang - kuotaTerakhirCek < 60000) return
+        kuotaTerakhirCek = sekarang
+        val js = "(function(){var teks=(document.body?document.body.innerText:'')||'';" +
+            "var baris=teks.split('\\n');var hasil=[];" +
+            "for(var i=0;i<baris.length;i++){var b=baris[i].trim();" +
+            "if(b.length>3&&b.length<120&&/\\d+\\s*%/.test(b)&&" +
+            "/kuota|sisa|terpakai|usage|limit|reset|kredit|token/i.test(b))hasil.push(b);}" +
+            "return hasil.slice(0,3).join(' | ');})();"
+        view.evaluateJavascript(js) { hasil ->
+            val bersih = runCatching {
+                JSONObject("{\"x\":" + (hasil ?: "null") + "}").optString("x")
+            }.getOrDefault("").replace("\n", " ").trim()
+            val akunIni = akun ?: return@evaluateJavascript
+            if (bersih.isNotBlank() && bersih != "null") {
+                akunIni.kuotaOtomatis = bersih
+                akunIni.kuotaDicek = System.currentTimeMillis()
+                val semua = SiteStore.load(this)
+                semua.firstOrNull { it.id == akunIni.id }?.let {
+                    it.kuotaOtomatis = bersih; it.kuotaDicek = akunIni.kuotaDicek
+                }
+                SiteStore.save(this, semua)
+            }
+        }
+    }
+
+    /** Sisipkan isi SKILL.md aktif ke kolom pesan halaman ini. */
+    private fun sisipkanSkill() {
+        val daftar = FiturStore.skillAktif(this).filter { it.jenis == "skill" }
+        if (daftar.isEmpty()) {
+            Toast.makeText(this, "Belum ada Skill aktif, tambah di menu Skill", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Sisipkan Skill ke kolom pesan")
+            .setItems(daftar.map { it.nama }.toTypedArray()) { _, which ->
+                val isi = FiturStore.isiSkill(this, daftar[which].id)
+                val aman = JSONObject.quote(isi)
+                val js = "(function(){var kolom=document.querySelector('textarea,[contenteditable=true]');" +
+                    "if(!kolom)return 'tidak ada kolom';" +
+                    "kolom.focus();" +
+                    "if(kolom.tagName==='TEXTAREA'){var setter=Object.getOwnPropertyDescriptor(" +
+                    "window.HTMLTextAreaElement.prototype,'value').set;" +
+                    "setter.call(kolom,$aman);kolom.dispatchEvent(new Event('input',{bubbles:true}));}" +
+                    "else{document.execCommand('insertText',false,$aman);}" +
+                    "return 'ok';})();"
+                webView.evaluateJavascript(js) { hasil ->
+                    Toast.makeText(this,
+                        if (hasil?.contains("ok") == true) "Skill tersisip, periksa lalu kirim sendiri"
+                        else "Kolom pesan tidak ketemu di halaman ini",
+                        Toast.LENGTH_LONG).show()
+                }
+            }
+            .show()
+    }
+
+    /** Plugin aktif = potongan JavaScript yang disuntik tiap halaman selesai. */
+    private fun suntikPlugin(view: WebView) {
+        for (plugin in FiturStore.skillAktif(this).filter { it.jenis == "plugin" }) {
+            val isi = FiturStore.isiSkill(this, plugin.id)
+            if (isi.isNotBlank()) view.evaluateJavascript(isi, null)
+        }
+    }
+
+    private fun beriTahu(judul: String, isi: String) {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(NotificationChannel(
+                "persetujuan", "Persetujuan akun", NotificationManager.IMPORTANCE_HIGH))
+            val notif = NotificationCompat.Builder(this, "persetujuan")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(judul)
+                .setContentText(isi)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(isi))
+                .setAutoCancel(true)
+                .build()
+            nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (::webView.isInitialized) webView.saveState(outState)
@@ -439,6 +637,7 @@ class SiteActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        penangan.removeCallbacks(putaranPemantau)
         if (::webView.isInitialized) {
             (webView.parent as? android.view.ViewGroup)?.removeView(webView)
             webView.destroy()

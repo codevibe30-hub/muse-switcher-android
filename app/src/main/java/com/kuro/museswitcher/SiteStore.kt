@@ -18,7 +18,10 @@ data class Site(
     var catatanKuota: String = "",
     var konteks: String = "",
     var disematkan: Boolean = false,
-    var terakhirDibuka: Long = 0L
+    var terakhirDibuka: Long = 0L,
+    var persetujuanOtomatis: Boolean = false,
+    var kuotaOtomatis: String = "",
+    var kuotaDicek: Long = 0L
 )
 
 object SiteStore {
@@ -49,7 +52,10 @@ object SiteStore {
                         catatanKuota = o.optString("catatanKuota"),
                         konteks = o.optString("konteks"),
                         disematkan = o.optBoolean("disematkan"),
-                        terakhirDibuka = o.optLong("terakhirDibuka")
+                        terakhirDibuka = o.optLong("terakhirDibuka"),
+                        persetujuanOtomatis = o.optBoolean("persetujuanOtomatis"),
+                        kuotaOtomatis = o.optString("kuotaOtomatis"),
+                        kuotaDicek = o.optLong("kuotaDicek")
                     )
                 )
             }
@@ -67,11 +73,13 @@ object SiteStore {
                     .put("proxy", s.proxy).put("zonaWaktu", s.zonaWaktu)
                     .put("catatanKuota", s.catatanKuota).put("konteks", s.konteks)
                     .put("disematkan", s.disematkan).put("terakhirDibuka", s.terakhirDibuka)
+                    .put("persetujuanOtomatis", s.persetujuanOtomatis)
+                    .put("kuotaOtomatis", s.kuotaOtomatis).put("kuotaDicek", s.kuotaDicek)
             )
         }
         return JSONObject()
             .put("aplikasi", "Muse Switcher")
-            .put("versiCadangan", 1)
+            .put("versiCadangan", 2)
             .put("akun", arr)
             .toString(2)
     }

@@ -10,18 +10,29 @@ Basis teknis: Isolat Web (profil WebView terpisah per akun).
 - Ganti akun cepat dari dalam layar akun (tombol Ganti Akun).
 - Tambah akun satuan atau bulk banyak akun sekaligus.
 - Situs terisolasi kustom tetap bisa ditambah (alamat bebas).
-- Proksi per akun (dipasang saat akun dibuka; Android hanya punya satu
-  proksi WebView untuk seluruh aplikasi).
-- Zona waktu per akun untuk halaman web.
-- Catatan kuota per akun (diisi manual; kuota tidak dibaca otomatis).
-- Konteks serah-terima: salin konteks akun, atau serahkan ke akun lain.
-- Cadangan daftar + pengaturan akun ke berkas (tanpa sesi login), dan impor.
-- Cari akun, sematkan akun, urutan akun terakhir dibuka.
+- Proksi dan zona waktu per akun.
+- Impor/ekspor cookie per akun (berkas JSON, format Netscape, atau tempel).
+- Persetujuan otomatis per akun (saklar, bawaan mati).
+- Relay persetujuan jarak jauh: server contoh di `relay/relay.py`, harus
+  menyala terus; keputusan setuju/tolak dari halaman relay diterapkan di
+  akun yang sedang terbuka.
+- Pantau kuota otomatis dari teks halaman akun yang sudah login, dengan
+  catatan kuota manual sebagai cadangan.
+- Grup chat multi-akun: satu pesan disiarkan ke semua anggota, balasan
+  dipanen ke transkrip grup.
+- SKILL.md/plugin: skill disisipkan ke kolom pesan, plugin JavaScript
+  disuntik ke halaman akun; keduanya bisa dimatikan per item.
+- Cadangan WebDAV dan cadangan terenkripsi (AES-256-GCM, kata sandi
+  pengguna) berisi akun + cookie + skill.
+- Konteks serah-terima antar akun, cari akun, sematkan akun.
 
-## Sengaja tidak dipasang
-- Impor/ekspor cookie, persetujuan otomatis, relay persetujuan jarak jauh.
-- Grup chat multi-akun dan pantau kuota otomatis: butuh server/relay dan
-  pembacaan halaman yang belum teruji; tidak dipura-purakan ada.
+Tampilan mengikuti bahasa desain desktop muse-switcher ("Muse Atelier —
+Warm Ivory Paper & Cobalt Ink"): chrome ivory, kartu akun putih, segmented
+nav, badge status, kotak kuota dengan bar.
+
+Catatan jujur: selector tombol persetujuan, probe kuota, dan kolom pesan
+grup belum teruji di halaman Muse asli; relay hanya bekerja selagi layar
+akun terbuka.
 
 ## Bangun ulang
 Jalankan `bash build-apk.sh`. Kunci tanda tangan ada di `keystore/`

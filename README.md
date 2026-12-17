@@ -26,9 +26,9 @@ Basis teknis: Isolat Web (profil WebView terpisah per akun).
   pengguna) berisi akun + cookie + skill.
 - Konteks serah-terima antar akun, cari akun, sematkan akun.
 
-Tampilan mengikuti bahasa desain desktop muse-switcher ("Muse Atelier —
-Warm Ivory Paper & Cobalt Ink"): chrome ivory, kartu akun putih, segmented
-nav, badge status, kotak kuota dengan bar.
+Tampilan v1.2.0: sidebar kecil gelap berisi logo, nama, dan usage tiap
+akun; dashboard langsung menampilkan webview akun terpilih. Logo aplikasi
+memakai logo bawaan repo desktop lucaisgrowing/muse-switcher.
 
 Catatan jujur: selector tombol persetujuan, probe kuota, dan kolom pesan
 grup belum teruji di halaman Muse asli; relay hanya bekerja selagi layar

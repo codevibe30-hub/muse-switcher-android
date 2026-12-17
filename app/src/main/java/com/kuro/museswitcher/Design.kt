@@ -9,47 +9,49 @@ import android.view.Gravity
 import android.widget.TextView
 
 /**
- * Bahasa desain Muse Switcher desktop (lucaisgrowing/muse-switcher,
- * "Muse Atelier — Warm Ivory Paper & Cobalt Ink", src/renderer/styles.css):
- * chrome ivory #F9F8F5, sidebar #F2F0EA, kartu putih radius 14-16 border
- * hangat #E6E2D8, primer kobalt #0064E0 gradasi, segmented track #EAE7DF,
- * badge status lembut (online hijau, bekerja biru, menunggu oranye),
- * kotak kuota panel-subtle #F7F5F0 dengan bar gradasi biru.
+ * Bahasa desain v1.2.0 (prinsip UI/UX Pro Max + anti AI slop):
+ * sidebar tinta gelap ramping, konten netral terang, satu warna aksen
+ * biru solid tanpa gradien, tanpa emoji, radius kecil konsisten 8-12,
+ * hierarki teks jelas, spacing kelipatan 4. Bukan desain Isolat Web.
  */
 object Design {
-    val CHROME_BG = Color.parseColor("#F9F8F5")
-    val SIDEBAR_BG = Color.parseColor("#F2F0EA")
+    val CHROME_BG = Color.parseColor("#FFFFFF")
+    val SIDEBAR_BG = Color.parseColor("#111318")
     val PANEL_BG = Color.WHITE
-    val PANEL_SUBTLE = Color.parseColor("#F7F5F0")
-    val STAGE_BG = Color.parseColor("#FBFAF7")
-    val BORDER = Color.parseColor("#E6E2D8")
-    val BORDER_STRONG = Color.parseColor("#D5CFC3")
-    val TEXT_MAIN = Color.parseColor("#14171F")
-    val TEXT_SUB = Color.parseColor("#4B5565")
-    val TEXT_MUTED = Color.parseColor("#848E9F")
-    val PRIMARY = Color.parseColor("#0064E0")
-    val PRIMARY_HOVER = Color.parseColor("#0051B8")
-    val PRIMARY_SOFT = Color.argb(24, 0, 100, 224)
+    val PANEL_SUBTLE = Color.parseColor("#F4F5F7")
+    val STAGE_BG = Color.parseColor("#FFFFFF")
+    val BORDER = Color.parseColor("#E3E6EB")
+    val BORDER_STRONG = Color.parseColor("#C9CFD8")
+    val TEXT_MAIN = Color.parseColor("#171A21")
+    val TEXT_SUB = Color.parseColor("#5B6472")
+    val TEXT_MUTED = Color.parseColor("#8A93A3")
+    val PRIMARY = Color.parseColor("#2563EB")
+    val PRIMARY_HOVER = Color.parseColor("#1D4ED8")
+    val PRIMARY_SOFT = Color.argb(24, 37, 99, 235)
     val ONLINE = Color.parseColor("#0E9F6E")
     val ONLINE_SOFT = Color.argb(31, 14, 159, 110)
     val WARN = Color.parseColor("#C27803")
     val WARN_SOFT = Color.argb(31, 194, 120, 3)
     val DANGER = Color.parseColor("#D92D4B")
     val DANGER_SOFT = Color.argb(26, 217, 45, 75)
-    val SEG_TRACK = Color.parseColor("#EAE7DF")
+    val SEG_TRACK = Color.parseColor("#EEF0F3")
     val GLASS_CARD = PANEL_BG
     val GLASS_STRONG = PANEL_BG
     val GLASS_BORDER = BORDER
     val ITEM_BG = PANEL_SUBTLE
     val INNER_BORDER = BORDER
+    val SIDEBAR_ITEM = Color.parseColor("#1E222B")
+    val SIDEBAR_TEXT = Color.parseColor("#E8EAEE")
+    val SIDEBAR_MUTED = Color.parseColor("#9AA3B2")
+    val SIDEBAR_LINE = Color.parseColor("#262B35")
 
     fun dp(ctx: Context, v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.resources.displayMetrics).toInt()
 
-    /** Latar ivory kertas desktop, bukan gradasi kaca. */
+    /** Latar netral solid, tanpa gradien. */
     fun backgroundGradient(): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
-        setColor(SIDEBAR_BG)
+        setColor(PANEL_SUBTLE)
     }
 
     fun glassCard(ctx: Context, radiusDp: Float = 16f, strong: Boolean = false): GradientDrawable =
@@ -64,18 +66,16 @@ object Design {
     fun pill(ctx: Context, fill: Int, stroke: Int? = null): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(ctx, 9f).toFloat()
+            cornerRadius = dp(ctx, 8f).toFloat()
             setColor(fill)
             if (stroke != null) setStroke(dp(ctx, 1f), stroke)
         }
 
-    /** Tombol primer gradasi kobalt desktop. */
-    fun primaryButton(ctx: Context): GradientDrawable = GradientDrawable(
-        GradientDrawable.Orientation.TL_BR,
-        intArrayOf(Color.parseColor("#0059D6"), Color.parseColor("#1A7EFF"))
-    ).apply {
+    /** Tombol primer biru solid, tanpa gradien. */
+    fun primaryButton(ctx: Context): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
-        cornerRadius = dp(ctx, 9f).toFloat()
+        cornerRadius = dp(ctx, 8f).toFloat()
+        setColor(PRIMARY)
     }
 
     fun rounded(ctx: Context, fill: Int, radiusDp: Float, stroke: Int? = null): GradientDrawable =

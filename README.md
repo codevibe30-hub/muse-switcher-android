@@ -25,10 +25,27 @@ Basis teknis: Isolat Web (profil WebView terpisah per akun).
 - Cadangan WebDAV dan cadangan terenkripsi (AES-256-GCM, kata sandi
   pengguna) berisi akun + cookie + skill.
 - Konteks serah-terima antar akun, cari akun, sematkan akun.
+- Kuota per akun + countdown reset, Smart Switch ke akun sisa kuota
+  terbanyak, urutan akun menurut kuota (Pengaturan > Umum).
+- Deteksi email akun dari halaman yang sudah login.
+- Keep-alive WebView per akun atau global (sesi tidak dijeda di latar).
+- Notifikasi akun dengan suara (bisa dimatikan): persetujuan, keputusan
+  relay, dan deteksi agent selesai; ketuk notifikasi membuka akunnya.
+- Notebook Markdown global, disisipkan ke kolom pesan dari dashboard.
+- Shortcut akun: tahan ikon aplikasi untuk akun teratas, atau sematkan
+  shortcut akun tertentu ke layar utama dari menu akun.
+- Cadangan terenkripsi berkas + WebDAV kini ikut membawa notebook.
 
-Tampilan v1.2.0: sidebar kecil gelap berisi logo, nama, dan usage tiap
-akun; dashboard langsung menampilkan webview akun terpilih. Logo aplikasi
-memakai logo bawaan repo desktop lucaisgrowing/muse-switcher.
+Fungsi Diehao asli yang belum bisa di Android ini: chat native protokol
+langsung, Computer Use, ekstensi Chrome/Edge, kanal WeChat/QQ, dan
+proxy pool sing-box penuh.
+
+Tampilan v1.3.0: struktur dan rasa Diehao asli Liquid Glass terang —
+panel kaca melayang di atas latar ambient, radius besar, tepi specular
+putih — dengan palet ivory/kobalt desktop Muse Switcher sebagai aksen.
+Sidebar kecil kaca berisi logo, nama, dan usage tiap akun; dashboard
+langsung menampilkan webview akun terpilih dalam bingkai kaca membulat.
+Logo aplikasi memakai logo bawaan repo desktop lucaisgrowing/muse-switcher.
 
 Catatan jujur: selector tombol persetujuan, probe kuota, dan kolom pesan
 grup belum teruji di halaman Muse asli; relay hanya bekerja selagi layar

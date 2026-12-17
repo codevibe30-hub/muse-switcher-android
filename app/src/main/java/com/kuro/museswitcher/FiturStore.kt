@@ -119,4 +119,17 @@ object FiturStore {
     }
 
     fun skillAktif(ctx: Context): List<Skill> = loadSkill(ctx).filter { it.aktif }
+
+    // ---------- Notebook Markdown global ----------
+    fun getNotebook(ctx: Context): String = prefs(ctx).getString("notebook_md", "") ?: ""
+    fun setNotebook(ctx: Context, v: String) = prefs(ctx).edit().putString("notebook_md", v).apply()
+
+    // ---------- Pengaturan umum ----------
+    fun getNotifSuara(ctx: Context) = prefs(ctx).getBoolean("notifSuara", true)
+    fun setNotifSuara(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("notifSuara", v).apply()
+    fun getKeepAliveGlobal(ctx: Context) = prefs(ctx).getBoolean("keepAliveGlobal", false)
+    fun setKeepAliveGlobal(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("keepAliveGlobal", v).apply()
+    /** Urutan sidebar: "biasa" (sematan+terakhir) atau "kuota" (sisa terbanyak dulu). */
+    fun getUrutan(ctx: Context) = prefs(ctx).getString("urutanAkun", "biasa") ?: "biasa"
+    fun setUrutan(ctx: Context, v: String) = prefs(ctx).edit().putString("urutanAkun", v).apply()
 }

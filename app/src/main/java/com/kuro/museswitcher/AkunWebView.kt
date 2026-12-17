@@ -49,7 +49,8 @@ class AkunWebView(
     val akun: Site,
     private val onProgress: (Int) -> Unit = {},
     private val mintaBerkas: (Intent) -> Unit = {},
-    private val mintaIzin: (Array<String>) -> Unit = {}
+    private val mintaIzin: (Array<String>) -> Unit = {},
+    private val onInfoAkun: () -> Unit = {}
 ) : FrameLayout(activity) {
 
     val webView: WebView = WebView(activity)
@@ -61,6 +62,23 @@ class AkunWebView(
     private var relayTerakhirMinta: Long = 0L
     private var kuotaTerakhirCek: Long = 0L
     private var dihancurkan = false
+    private var tombolStopTerlihat = false
+    private var stopHilangSejak: Long = 0L
+
+    private fun keepAliveAktif() = akun.keepAlive || FiturStore.getKeepAliveGlobal(activity)
+
+    private val putaranKeepAlive = object : Runnable {
+        override fun run() {
+            if (dihancurkan) return
+            if (keepAliveAktif()) {
+                // Jaga sesi tetap hidup: halaman tidak dijeda dan disentuh berkala.
+                webView.onResume()
+                webView.evaluateJavascript("document.title", null)
+                runCatching { WebViewCompat.getProfile(webView).cookieManager.flush() }
+            }
+            penangan.postDelayed(this, 60000)
+        }
+    }
 
     private val putaranPemantau = object : Runnable {
         override fun run() {
@@ -82,11 +100,14 @@ class AkunWebView(
         if (muatUrl) webView.loadUrl(akun.url)
         penangan.removeCallbacks(putaranPemantau)
         penangan.postDelayed(putaranPemantau, 3000)
+        penangan.removeCallbacks(putaranKeepAlive)
+        penangan.postDelayed(putaranKeepAlive, 60000)
     }
 
     fun jeda() {
         runCatching { WebViewCompat.getProfile(webView).cookieManager.flush() }
-        webView.onPause()
+        // Keep-alive menyala: WebView tidak dijeda supaya sesi/agent tetap jalan.
+        if (!keepAliveAktif()) webView.onPause()
     }
 
     fun lanjut() { webView.onResume() }
@@ -94,6 +115,7 @@ class AkunWebView(
     fun hancurkan() {
         dihancurkan = true
         penangan.removeCallbacks(putaranPemantau)
+        penangan.removeCallbacks(putaranKeepAlive)
         runCatching { WebViewCompat.getProfile(webView).cookieManager.flush() }
         (parent as? android.view.ViewGroup)?.removeView(this)
         removeAllViews()
@@ -279,7 +301,7 @@ class AkunWebView(
             "function cocok(daftar){for(var i=0;i<tombol.length;i++){var t=(tombol[i].innerText||'').trim().toLowerCase();" +
             "if(t&&t.length<40&&daftar.indexOf(t)>=0&&tombol[i].offsetParent!==null)return t;}return '';}" +
             "return JSON.stringify({setuju:cocok(kataSetuju),tolak:cocok(kataTolak)," +
-            "judul:(document.title||'').slice(0,120)});})();"
+            "judul:(document.title||'').slice(0,120),stop:cocok(['stop','berhenti','hentikan'])});})();"
         view.evaluateJavascript(js) { hasil ->
             if (dihancurkan) return@evaluateJavascript
             val teksJson = runCatching {
@@ -287,6 +309,7 @@ class AkunWebView(
             }.getOrDefault("")
             val o = runCatching { JSONObject(teksJson) }.getOrNull()
                 ?: return@evaluateJavascript
+            periksaSelesai(o.optString("stop").isNotBlank())
             val adaSetuju = o.optString("setuju").isNotBlank()
             if (!adaSetuju) { relayIdMenunggu = null; return@evaluateJavascript }
             if (akun.persetujuanOtomatis) {
@@ -329,6 +352,25 @@ class AkunWebView(
         }
     }
 
+    /**
+     * Deteksi agent selesai: tombol Stop terlihat lalu hilang. Selector teks
+     * ini BELUM teruji di halaman Muse asli.
+     */
+    private fun periksaSelesai(stopTerlihat: Boolean) {
+        val sekarang = System.currentTimeMillis()
+        if (stopTerlihat) {
+            tombolStopTerlihat = true
+            stopHilangSejak = 0L
+        } else if (tombolStopTerlihat) {
+            if (stopHilangSejak == 0L) stopHilangSejak = sekarang
+            else if (sekarang - stopHilangSejak >= 4000) {
+                tombolStopTerlihat = false
+                stopHilangSejak = 0L
+                beriTahu("Agent selesai", "Akun ${akun.name}: agent tampaknya sudah selesai")
+            }
+        }
+    }
+
     private fun klikTombol(view: WebView, setuju: Boolean) {
         val daftar = if (setuju)
             "['setuju','izinkan','approve','allow','konfirmasi','ya, lanjutkan','lanjutkan']"
@@ -352,22 +394,81 @@ class AkunWebView(
         val js = "(function(){var teks=(document.body?document.body.innerText:'')||'';" +
             "var baris=teks.split('\\n');var hasil=[];" +
             "for(var i=0;i<baris.length;i++){var b=baris[i].trim();" +
-            "if(b.length>3&&b.length<120&&/\\d+\\s*%/.test(b)&&" +
+            "if(b.length>3&&b.length<160&&(/\\d+\\s*%/.test(b)||/reset/i.test(b))&&" +
             "/kuota|sisa|terpakai|usage|limit|reset|kredit|token/i.test(b))hasil.push(b);}" +
-            "return hasil.slice(0,3).join(' | ');})();"
+            "var email=(teks.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/)||[''])[0];" +
+            "return JSON.stringify({kuota:hasil.slice(0,3).join(' | '),email:email});})();"
         view.evaluateJavascript(js) { hasil ->
-            val bersih = runCatching {
+            val teksJson = runCatching {
                 JSONObject("{\"x\":" + (hasil ?: "null") + "}").optString("x")
-            }.getOrDefault("").replace("\n", " ").trim()
+            }.getOrDefault("")
+            val o = runCatching { JSONObject(teksJson) }.getOrNull()
+                ?: return@evaluateJavascript
+            val bersih = o.optString("kuota").replace("\n", " ").trim()
+            val email = o.optString("email").trim()
+            var berubah = false
             if (bersih.isNotBlank() && bersih != "null") {
                 akun.kuotaOtomatis = bersih
                 akun.kuotaDicek = System.currentTimeMillis()
+                Regex("(\\d{1,3})\\s*%").find(bersih)?.groupValues?.get(1)?.toIntOrNull()
+                    ?.let { akun.kuotaPersen = it.coerceIn(0, 100) }
+                hitungReset(bersih)?.let { akun.kuotaResetPada = it }
+                berubah = true
+            }
+            if (email.isNotBlank() && email != akun.emailAkun) {
+                akun.emailAkun = email
+                berubah = true
+            }
+            if (berubah) {
                 val semua = SiteStore.load(activity)
                 semua.firstOrNull { it.id == akun.id }?.let {
-                    it.kuotaOtomatis = bersih; it.kuotaDicek = akun.kuotaDicek
+                    it.kuotaOtomatis = akun.kuotaOtomatis
+                    it.kuotaDicek = akun.kuotaDicek
+                    it.kuotaPersen = akun.kuotaPersen
+                    it.kuotaResetPada = akun.kuotaResetPada
+                    it.emailAkun = akun.emailAkun
                 }
                 SiteStore.save(activity, semua)
+                onInfoAkun()
             }
+        }
+    }
+
+    /** Ubah teks "reset dalam 2 jam 15 menit" / "resets in 2h 15m" jadi waktu reset. */
+    private fun hitungReset(teks: String): Long? {
+        val t = teks.lowercase()
+        if (!t.contains("reset")) return null
+        var menit = 0L
+        Regex("(\\d+)\\s*(hari|days?|d)\\b").find(t)?.groupValues?.get(1)?.toLongOrNull()
+            ?.let { menit += it * 24 * 60 }
+        Regex("(\\d+)\\s*(jam|hours?|hrs?|h)\\b").find(t)?.groupValues?.get(1)?.toLongOrNull()
+            ?.let { menit += it * 60 }
+        Regex("(\\d+)\\s*(menit|minutes?|mins?|m)\\b").find(t)?.groupValues?.get(1)?.toLongOrNull()
+            ?.let { menit += it }
+        if (menit <= 0) return null
+        return System.currentTimeMillis() + menit * 60000
+    }
+
+    /** Sisipkan teks bebas (mis. notebook) ke kolom pesan halaman ini. */
+    fun sisipkanTeks(isi: String, label: String) {
+        if (isi.isBlank()) {
+            Toast.makeText(activity, "$label masih kosong", Toast.LENGTH_LONG).show()
+            return
+        }
+        val aman = JSONObject.quote(isi)
+        val js = "(function(){var kolom=document.querySelector('textarea,[contenteditable=true]');" +
+            "if(!kolom)return 'tidak ada kolom';" +
+            "kolom.focus();" +
+            "if(kolom.tagName==='TEXTAREA'){var setter=Object.getOwnPropertyDescriptor(" +
+            "window.HTMLTextAreaElement.prototype,'value').set;" +
+            "setter.call(kolom,$aman);kolom.dispatchEvent(new Event('input',{bubbles:true}));}" +
+            "else{document.execCommand('insertText',false,$aman);}" +
+            "return 'ok';})();"
+        webView.evaluateJavascript(js) { hasil ->
+            Toast.makeText(activity,
+                if (hasil?.contains("ok") == true) "$label tersisip, periksa lalu kirim sendiri"
+                else "Kolom pesan tidak ketemu di halaman ini",
+                Toast.LENGTH_LONG).show()
         }
     }
 
@@ -412,13 +513,28 @@ class AkunWebView(
     private fun beriTahu(judul: String, isi: String) {
         runCatching {
             val nm = activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(NotificationChannel(
-                "persetujuan", "Persetujuan akun", NotificationManager.IMPORTANCE_HIGH))
-            val notif = NotificationCompat.Builder(activity, "persetujuan")
+            val suara = FiturStore.getNotifSuara(activity)
+            val channelId = if (suara) "akun_suara" else "akun_senyap"
+            val channel = NotificationChannel(
+                channelId, "Notifikasi akun", NotificationManager.IMPORTANCE_HIGH)
+            if (suara) channel.setSound(
+                android.media.RingtoneManager.getDefaultUri(
+                    android.media.RingtoneManager.TYPE_NOTIFICATION), null)
+            else channel.setSound(null, null)
+            nm.createNotificationChannel(channel)
+            val buka = Intent(activity, MainActivity::class.java)
+                .putExtra("akun_id", akun.id)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val pending = android.app.PendingIntent.getActivity(
+                activity, akun.id.hashCode(), buka,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                    android.app.PendingIntent.FLAG_IMMUTABLE)
+            val notif = NotificationCompat.Builder(activity, channelId)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle(judul)
                 .setContentText(isi)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(isi))
+                .setContentIntent(pending)
                 .setAutoCancel(true)
                 .build()
             nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)

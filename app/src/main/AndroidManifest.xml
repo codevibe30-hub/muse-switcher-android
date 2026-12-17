@@ -44,5 +44,7 @@
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".PengaturanActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".NotebookActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

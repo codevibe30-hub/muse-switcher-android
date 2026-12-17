@@ -21,7 +21,11 @@ data class Site(
     var terakhirDibuka: Long = 0L,
     var persetujuanOtomatis: Boolean = false,
     var kuotaOtomatis: String = "",
-    var kuotaDicek: Long = 0L
+    var kuotaDicek: Long = 0L,
+    var kuotaPersen: Int = -1,
+    var kuotaResetPada: Long = 0L,
+    var emailAkun: String = "",
+    var keepAlive: Boolean = false
 )
 
 object SiteStore {
@@ -55,7 +59,11 @@ object SiteStore {
                         terakhirDibuka = o.optLong("terakhirDibuka"),
                         persetujuanOtomatis = o.optBoolean("persetujuanOtomatis"),
                         kuotaOtomatis = o.optString("kuotaOtomatis"),
-                        kuotaDicek = o.optLong("kuotaDicek")
+                        kuotaDicek = o.optLong("kuotaDicek"),
+                        kuotaPersen = o.optInt("kuotaPersen", -1),
+                        kuotaResetPada = o.optLong("kuotaResetPada"),
+                        emailAkun = o.optString("emailAkun"),
+                        keepAlive = o.optBoolean("keepAlive")
                     )
                 )
             }
@@ -75,6 +83,8 @@ object SiteStore {
                     .put("disematkan", s.disematkan).put("terakhirDibuka", s.terakhirDibuka)
                     .put("persetujuanOtomatis", s.persetujuanOtomatis)
                     .put("kuotaOtomatis", s.kuotaOtomatis).put("kuotaDicek", s.kuotaDicek)
+                    .put("kuotaPersen", s.kuotaPersen).put("kuotaResetPada", s.kuotaResetPada)
+                    .put("emailAkun", s.emailAkun).put("keepAlive", s.keepAlive)
             )
         }
         return JSONObject()

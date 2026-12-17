@@ -183,6 +183,7 @@ object Jaringan {
             .put("cookie", cookiePerAkun)
             .put("skill", skillArr)
             .put("grup", grupArr)
+            .put("notebook", FiturStore.getNotebook(ctx))
             .toString(2)
     }
 
@@ -211,6 +212,8 @@ object Jaringan {
                 o.optString("jenis", "skill"), o.optString("isi"))
             skillMasuk++
         }
+        val notebook = root.optString("notebook")
+        if (notebook.isNotBlank()) FiturStore.setNotebook(ctx, notebook)
         return "${akunBaru.size} akun dipulihkan, $cookieTerpasang cookie terpasang, $skillMasuk skill masuk"
     }
 }

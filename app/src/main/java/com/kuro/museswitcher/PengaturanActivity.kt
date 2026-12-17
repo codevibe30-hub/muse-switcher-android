@@ -80,6 +80,25 @@ class PengaturanActivity : AppCompatActivity() {
         })
         isi.addView(Design.text(this, "Pengaturan", 20f, Design.TEXT_MAIN, Typeface.BOLD))
 
+        // ---- Umum: notifikasi, keep-alive, urutan akun ----
+        isi.addView(judulBagian("Umum"))
+        isi.addView(saklar("Suara notifikasi akun",
+            FiturStore.getNotifSuara(this)) { FiturStore.setNotifSuara(this, it) })
+        isi.addView(saklar("Keep-alive semua akun (sesi tidak dijeda)",
+            FiturStore.getKeepAliveGlobal(this)) { FiturStore.setKeepAliveGlobal(this, it) })
+        isi.addView(Design.text(this,
+            "Keep-alive menjaga WebView akun tetap hidup saat aplikasi di latar. Bisa juga dinyalakan per akun di Edit Akun. Pemakaian baterai bisa naik.",
+            12.5f, Design.TEXT_SUB).apply { setPadding(0, dp(4f), 0, dp(10f)) })
+        isi.addView(tombol("Urutan akun: " +
+            if (FiturStore.getUrutan(this) == "kuota") "sisa kuota terbanyak dulu"
+            else "sematan + terakhir dibuka") {
+            val baru = if (FiturStore.getUrutan(this) == "kuota") "biasa" else "kuota"
+            FiturStore.setUrutan(this, baru)
+            Toast.makeText(this, "Urutan akun diganti, kembali ke dashboard untuk melihatnya",
+                Toast.LENGTH_LONG).show()
+            recreate()
+        })
+
         // ---- Relay persetujuan jarak jauh ----
         isi.addView(judulBagian("Relay persetujuan jarak jauh"))
         isi.addView(Design.text(this,
@@ -176,6 +195,18 @@ class PengaturanActivity : AppCompatActivity() {
     }
 
     private fun dp(v: Float) = Design.dp(this, v)
+
+    private fun saklar(teks: String, awal: Boolean, berubah: (Boolean) -> Unit) =
+        Switch(this).apply {
+            text = teks
+            textSize = 14f
+            setTextColor(Design.TEXT_MAIN)
+            isChecked = awal
+            setOnCheckedChangeListener { _, nyala -> berubah(nyala) }
+            val p = LinearLayout.LayoutParams(-1, -2)
+            p.topMargin = dp(6f)
+            layoutParams = p
+        }
 
     private fun judulBagian(teks: String) =
         Design.text(this, teks, 16f, Design.TEXT_MAIN, Typeface.BOLD)

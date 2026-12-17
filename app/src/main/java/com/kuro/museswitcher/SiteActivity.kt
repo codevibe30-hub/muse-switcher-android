@@ -36,6 +36,8 @@ class SiteActivity : AppCompatActivity() {
         const val EXTRA_ID = "site_id"
         const val EXTRA_NAME = "site_name"
         const val EXTRA_URL = "site_url"
+        /** Shortcut layar utama: tampilkan webview saja, tanpa bar/sidebar/nav. */
+        const val EXTRA_HANYA_WEBVIEW = "hanya_webview"
 
         fun clearProfile(ctx: Context, siteId: String) {
             runCatching {
@@ -136,9 +138,12 @@ class SiteActivity : AppCompatActivity() {
         bar.addView(tombolBar("Muat Ulang", Design.TEXT_SUB, Design.PANEL_SUBTLE) {
             akunWeb?.webView?.reload()
         })
-        root.addView(bar)
-        root.addView(View(this).apply { setBackgroundColor(Design.BORDER) },
-            LinearLayout.LayoutParams(-1, dp(1f)))
+        val hanyaWebview = intent.getBooleanExtra(EXTRA_HANYA_WEBVIEW, false)
+        if (!hanyaWebview) {
+            root.addView(bar)
+            root.addView(View(this).apply { setBackgroundColor(Design.BORDER) },
+                LinearLayout.LayoutParams(-1, dp(1f)))
+        }
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -151,7 +156,7 @@ class SiteActivity : AppCompatActivity() {
             )).apply { setId(0, android.R.id.background); setId(1, android.R.id.progress) }
             visibility = View.GONE
         }
-        root.addView(progress, LinearLayout.LayoutParams(-1, dp(3f)))
+        if (!hanyaWebview) root.addView(progress, LinearLayout.LayoutParams(-1, dp(3f)))
 
         val web = AkunWebView(
             this, akun,
@@ -165,6 +170,7 @@ class SiteActivity : AppCompatActivity() {
         akunWeb = web
         val frame = FrameLayout(this)
         frame.addView(web, FrameLayout.LayoutParams(-1, -1))
+        if (hanyaWebview) frame.addView(progress, FrameLayout.LayoutParams(-1, dp(3f)))
         root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->

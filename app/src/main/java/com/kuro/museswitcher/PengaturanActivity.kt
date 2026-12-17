@@ -104,6 +104,54 @@ class PengaturanActivity : AppCompatActivity() {
         isi.addView(judulBagian("Umum"))
         isi.addView(saklar("Suara notifikasi akun",
             FiturStore.getNotifSuara(this)) { FiturStore.setNotifSuara(this, it) })
+        isi.addView(Design.text(this,
+            "Izin notifikasi: " + Notifikasi.statusIzin(this) +
+                "\nPemantau latar: " +
+                if (PantauService.berjalan) "jalan" else "tidak jalan (buka satu akun dulu)" +
+                "\nKejadian terakhir: " + Notifikasi.kejadianTerakhir(this),
+            12.5f, Design.TEXT_SUB).apply { setPadding(0, dp(6f), 0, dp(2f)) })
+        if (!Notifikasi.izinDiberikan(this)) {
+            isi.addView(tombol("Izinkan notifikasi") {
+                if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                    shouldShowRequestPermissionRationale(
+                        android.Manifest.permission.POST_NOTIFICATIONS)) {
+                    requestPermissions(
+                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+                } else if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    // Pernah ditolak permanen / belum pernah diminta dari sini:
+                    // coba minta sekali, bila sistem langsung menolak buka
+                    // halaman izin aplikasi.
+                    requestPermissions(
+                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        if (!Notifikasi.izinDiberikan(this)) {
+                            runCatching {
+                                startActivity(android.content.Intent(
+                                    android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
+                                ).putExtra(
+                                    android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+                            }
+                        }
+                    }, 1200)
+                }
+            })
+        }
+        isi.addView(tombol("Tes notifikasi") {
+            val ok = Notifikasi.tes(this)
+            Toast.makeText(this,
+                if (ok) "Notifikasi tes terkirim, cek bilah notifikasi"
+                else "Gagal: " + Notifikasi.statusIzin(this),
+                Toast.LENGTH_LONG).show()
+            recreate()
+        })
+        isi.addView(saklar("Pantau di latar (notifikasi permanen senyap)",
+            FiturStore.getPantauLatar(this)) {
+            FiturStore.setPantauLatar(this, it)
+            PantauService.terapkanPengaturan(this)
+        })
+        isi.addView(Design.text(this,
+            "Pantau di latar menjaga aplikasi tetap hidup supaya persetujuan menunggu dan agent selesai tetap diberitahukan saat aplikasi tidak di depan. Matikan bila tidak mau notifikasi permanennya.",
+            12.5f, Design.TEXT_SUB).apply { setPadding(0, dp(4f), 0, dp(10f)) })
         isi.addView(saklar("Keep-alive semua akun (sesi tidak dijeda)",
             FiturStore.getKeepAliveGlobal(this)) { FiturStore.setKeepAliveGlobal(this, it) })
         isi.addView(Design.text(this,
@@ -212,6 +260,13 @@ class PengaturanActivity : AppCompatActivity() {
             insets
         }
         setContentView(scroll)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7) recreate()
     }
 
     private fun dp(v: Float) = Design.dp(this, v)

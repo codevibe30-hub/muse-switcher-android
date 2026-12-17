@@ -42,8 +42,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var listBox: LinearLayout
     private lateinit var emptyBox: LinearLayout
     private lateinit var webBox: FrameLayout
-    private lateinit var judulAkun: TextView
-    private lateinit var subAkun: TextView
+    private lateinit var barisIkonAkun: LinearLayout
     private lateinit var progress: ProgressBar
     private var sites: MutableList<Site> = mutableListOf()
     private var terpilihId: String? = null
@@ -368,12 +367,40 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = p
             })
         }
+        // Ikon akun aktif: muat ulang webview akun yang sedang terbuka
+        // dan pengaturan akun itu saja (bukan semua akun).
+        fun ikonAkun(simbol: String, deskripsi: String, aksi: () -> Unit) =
+            Design.centerText(this, simbol, 17f, Design.PRIMARY, Typeface.BOLD).apply {
+                background = Design.pill(this@MainActivity, Design.GLASS_FILL_SOFT)
+                setPadding(dp(4f), dp(9f), dp(4f), dp(9f))
+                isClickable = true
+                contentDescription = deskripsi
+                setOnClickListener { aksi() }
+            }
+        barisIkonAkun = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            val p = LinearLayout.LayoutParams(-1, -2)
+            p.topMargin = dp(10f)
+            layoutParams = p
+        }
+        barisIkonAkun.addView(
+            ikonAkun("↻", "Muat ulang akun yang sedang terbuka") {
+                akunWeb?.webView?.reload()
+                    ?: Toast.makeText(this, "Belum ada akun terbuka", Toast.LENGTH_SHORT).show()
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        barisIkonAkun.addView(
+            ikonAkun("⚙", "Pengaturan akun yang sedang terbuka") {
+                akunTerpilih()?.let { showSiteSheet(it) }
+                    ?: Toast.makeText(this, "Belum ada akun terpilih", Toast.LENGTH_SHORT).show()
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6f) })
+        sidebar.addView(barisIkonAkun)
         // Sidebar hanya akun + Atur (v1.3.1): semua menu lain pindah
         // ke dalam halaman Pengaturan.
         menuSidebar("Atur", primer = true) {
             bukaPengaturan.launch(Intent(this, PengaturanActivity::class.java))
         }
-        teksVersi = Design.centerText(this, "v1.3.4", 9.5f, Design.TEXT_MUTED)
+        teksVersi = Design.centerText(this, "v1.3.5", 9.5f, Design.TEXT_MUTED)
             .apply { setPadding(0, dp(12f), 0, 0) }
         sidebar.addView(teksVersi)
         sidebarView = sidebar
@@ -386,48 +413,6 @@ class MainActivity : AppCompatActivity() {
             p.leftMargin = dp(10f)
             layoutParams = p
         }
-        // Bar atas: kapsul kaca melayang.
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = Design.glassCard(this@MainActivity, 24f)
-            elevation = dp(6f).toFloat()
-            setPadding(dp(16f), dp(10f), dp(10f), dp(10f))
-        }
-        val teksBar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        judulAkun = Design.text(this, "Muse Switcher", 15f, Design.TEXT_MAIN, Typeface.BOLD).apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        subAkun = Design.text(this, "Pilih akun di sidebar", 11.5f, Design.TEXT_MUTED).apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(0, dp(2f), 0, 0)
-        }
-        teksBar.addView(judulAkun)
-        teksBar.addView(subAkun)
-        bar.addView(teksBar, LinearLayout.LayoutParams(0, -2, 1f))
-        fun tombolBar(teks: String, aksi: () -> Unit) {
-            bar.addView(Design.centerText(this, teks, 12.5f, Design.PRIMARY, Typeface.BOLD).apply {
-                background = Design.pill(this@MainActivity, Design.GLASS_FILL_STRONG)
-                setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
-                isClickable = true
-                setOnClickListener { aksi() }
-                val p = LinearLayout.LayoutParams(-2, -2)
-                p.leftMargin = dp(6f)
-                layoutParams = p
-            })
-        }
-        tombolBar("Catatan") {
-            akunWeb?.sisipkanTeks(FiturStore.getNotebook(this), "Notebook")
-        }
-        tombolBar("Skill") { akunWeb?.sisipkanSkill() }
-        tombolBar("Muat Ulang") { akunWeb?.webView?.reload() }
-        tombolBar("Atur Akun") {
-            akunTerpilih()?.let { showSiteActions(it) }
-                ?: Toast.makeText(this, "Belum ada akun terpilih", Toast.LENGTH_SHORT).show()
-        }
-        utama.addView(bar)
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -441,7 +426,7 @@ class MainActivity : AppCompatActivity() {
             visibility = View.GONE
         }
         val progressParams = LinearLayout.LayoutParams(-1, dp(3f))
-        progressParams.topMargin = dp(6f)
+        progressParams.topMargin = dp(2f)
         progressParams.leftMargin = dp(16f)
         progressParams.rightMargin = dp(16f)
         utama.addView(progress, progressParams)
@@ -452,7 +437,7 @@ class MainActivity : AppCompatActivity() {
             elevation = dp(6f).toFloat()
             clipToOutline = true
             val p = LinearLayout.LayoutParams(-1, 0, 1f)
-            p.topMargin = dp(8f)
+            p.topMargin = dp(6f)
             layoutParams = p
         }
         emptyBox = LinearLayout(this).apply {
@@ -541,6 +526,18 @@ class MainActivity : AppCompatActivity() {
             if (sembunyi) 0 else dp(10f)
         utamaView.requestLayout()
         tombolTampil.visibility = if (sembunyi) View.VISIBLE else View.GONE
+        if (::barisIkonAkun.isInitialized) {
+            barisIkonAkun.orientation =
+                if (mini) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            for (i in 0 until barisIkonAkun.childCount) {
+                val anak = barisIkonAkun.getChildAt(i)
+                anak.layoutParams = if (mini) LinearLayout.LayoutParams(-1, -2).apply {
+                    if (i > 0) topMargin = dp(6f)
+                } else LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (i > 0) leftMargin = dp(6f)
+                }
+            }
+        }
         teksSwitcher.visibility = if (mini) View.GONE else View.VISIBLE
         teksVersi.visibility = if (mini) View.GONE else View.VISIBLE
         // Baris toggle: penuh = [‹ kecilkan][« sembunyikan] sebelahan;
@@ -630,16 +627,9 @@ class MainActivity : AppCompatActivity() {
         for (site in urut()) listBox.addView(itemSidebar(site, site.id == terpilihId))
         emptyBox.visibility = if (terpilih == null) View.VISIBLE else View.GONE
         if (terpilih == null) {
-            judulAkun.text = "Muse Switcher"
-            subAkun.text = "Belum ada akun"
             if (akunWeb != null) { akunWeb?.hancurkan(); akunWeb = null }
             return
         }
-        judulAkun.text = terpilih.name
-        subAkun.text = SiteStore.hostOf(terpilih.url) + " · " + teksUsage(terpilih) +
-            (if (teksCountdown(terpilih).isNotBlank()) " · " + teksCountdown(terpilih) else "") +
-            (if (terpilih.emailAkun.isNotBlank()) " · " + terpilih.emailAkun else "") +
-            if (terpilih.persetujuanOtomatis) " · persetujuan otomatis" else ""
         if (akunWeb?.akun?.id != terpilih.id) pasangWebview(terpilih)
         perbaruiShortcut()
     }
@@ -656,9 +646,12 @@ class MainActivity : AppCompatActivity() {
                     .setShortLabel(site.name.take(20))
                     .setLongLabel("Buka " + site.name)
                     .setIcon(ikon)
-                    .setIntent(Intent(this, MainActivity::class.java)
+                    .setIntent(Intent(this, SiteActivity::class.java)
                         .setAction(Intent.ACTION_VIEW)
-                        .putExtra("akun_id", site.id))
+                        .putExtra(SiteActivity.EXTRA_ID, site.id)
+                        .putExtra(SiteActivity.EXTRA_NAME, site.name)
+                        .putExtra(SiteActivity.EXTRA_URL, site.url)
+                        .putExtra(SiteActivity.EXTRA_HANYA_WEBVIEW, true))
                     .build()
             }
         }
@@ -682,9 +675,12 @@ class MainActivity : AppCompatActivity() {
                 .setLongLabel("Buka " + site.name)
                 .setIcon(android.graphics.drawable.Icon.createWithResource(
                     this, R.mipmap.ic_launcher))
-                .setIntent(Intent(this, MainActivity::class.java)
+                .setIntent(Intent(this, SiteActivity::class.java)
                     .setAction(Intent.ACTION_VIEW)
-                    .putExtra("akun_id", site.id))
+                    .putExtra(SiteActivity.EXTRA_ID, site.id)
+                    .putExtra(SiteActivity.EXTRA_NAME, site.name)
+                    .putExtra(SiteActivity.EXTRA_URL, site.url)
+                    .putExtra(SiteActivity.EXTRA_HANYA_WEBVIEW, true))
                 .build()
             sm.requestPinShortcut(info, null)
         }.onFailure {

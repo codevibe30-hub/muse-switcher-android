@@ -128,6 +128,9 @@ object FiturStore {
     fun getNotifSuara(ctx: Context) = prefs(ctx).getBoolean("notifSuara", true)
     fun setNotifSuara(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("notifSuara", v).apply()
     fun getKeepAliveGlobal(ctx: Context) = prefs(ctx).getBoolean("keepAliveGlobal", false)
+    /** Pantau persetujuan/agent selesai di latar (layanan permanen senyap). */
+    fun getPantauLatar(ctx: Context) = prefs(ctx).getBoolean("pantauLatar", true)
+    fun setPantauLatar(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("pantauLatar", v).apply()
     fun setKeepAliveGlobal(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("keepAliveGlobal", v).apply()
     /** Urutan sidebar: "biasa" (sematan+terakhir) atau "kuota" (sisa terbanyak dulu). */
     fun getUrutan(ctx: Context) = prefs(ctx).getString("urutanAkun", "biasa") ?: "biasa"

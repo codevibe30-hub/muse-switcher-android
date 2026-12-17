@@ -66,6 +66,7 @@ class AkunWebView(
     private var avatarSedangBaca = false
     private var dihancurkan = false
     private var tombolStopTerlihat = false
+    private var persetujuanSudahDiberitahu = false
     private var stopHilangSejak: Long = 0L
 
     private fun keepAliveAktif() = akun.keepAlive || FiturStore.getKeepAliveGlobal(activity)
@@ -110,6 +111,7 @@ class AkunWebView(
     }
 
     fun mulai(muatUrl: Boolean = true) {
+        PantauService.pakai(activity)
         terapkanProksi(akun.proxy)
         if (muatUrl) webView.loadUrl(akun.url)
         penangan.removeCallbacks(putaranPemantau)
@@ -120,13 +122,15 @@ class AkunWebView(
 
     fun jeda() {
         runCatching { WebViewCompat.getProfile(webView).cookieManager.flush() }
-        // Keep-alive menyala: WebView tidak dijeda supaya sesi/agent tetap jalan.
-        if (!keepAliveAktif()) webView.onPause()
+        // Keep-alive / pantau latar menyala: WebView tidak dijeda supaya
+        // sesi/agent dan pemantau notifikasi tetap jalan di latar.
+        if (!keepAliveAktif() && !FiturStore.getPantauLatar(activity)) webView.onPause()
     }
 
     fun lanjut() { webView.onResume() }
 
     fun hancurkan() {
+        if (!dihancurkan) PantauService.lepas(activity)
         dihancurkan = true
         penangan.removeCallbacks(putaranPemantau)
         penangan.removeCallbacks(putaranKeepAlive)
@@ -320,13 +324,20 @@ class AkunWebView(
      * Selector teks ini BELUM teruji di halaman Muse asli.
      */
     private fun periksaPersetujuan(view: WebView) {
+        // Teks tombol dibaca dari innerText + aria-label + title, dan
+        // keterlihatan dicek dari rect+computed style (offsetParent null
+        // untuk elemen fixed, padahal kartu persetujuan biasanya fixed).
         val js = "(function(){var kataSetuju=['setuju','izinkan','approve','allow','konfirmasi','ya, lanjutkan','lanjutkan'];" +
             "var kataTolak=['tolak','batalkan','reject','deny','jangan izinkan'];" +
             "var tombol=[].slice.call(document.querySelectorAll('button,[role=button]'));" +
-            "function cocok(daftar){for(var i=0;i<tombol.length;i++){var t=(tombol[i].innerText||'').trim().toLowerCase();" +
-            "if(t&&t.length<40&&daftar.indexOf(t)>=0&&tombol[i].offsetParent!==null)return t;}return '';}" +
+            "function label(el){return ((el.innerText||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.title||'')).trim().toLowerCase();}" +
+            "function terlihat(el){var r=el.getBoundingClientRect();if(r.width<4||r.height<4)return false;" +
+            "var s=getComputedStyle(el);return s.display!=='none'&&s.visibility!=='hidden'&&parseFloat(s.opacity||'1')>0.05;}" +
+            "function cocok(daftar){for(var i=0;i<tombol.length;i++){var t=label(tombol[i]);" +
+            "if(t&&t.length<60&&terlihat(tombol[i])){for(var j=0;j<daftar.length;j++)" +
+            "if(t===daftar[j]||t.indexOf(daftar[j])===0)return daftar[j];}}return '';}" +
             "return JSON.stringify({setuju:cocok(kataSetuju),tolak:cocok(kataTolak)," +
-            "judul:(document.title||'').slice(0,120),stop:cocok(['stop','berhenti','hentikan'])});})();"
+            "judul:(document.title||'').slice(0,120),stop:cocok(['stop','berhenti','hentikan','stop generating'])});})();"
         view.evaluateJavascript(js) { hasil ->
             if (dihancurkan) return@evaluateJavascript
             val teksJson = runCatching {
@@ -336,11 +347,23 @@ class AkunWebView(
                 ?: return@evaluateJavascript
             periksaSelesai(o.optString("stop").isNotBlank())
             val adaSetuju = o.optString("setuju").isNotBlank()
-            if (!adaSetuju) { relayIdMenunggu = null; return@evaluateJavascript }
+            if (!adaSetuju) {
+                relayIdMenunggu = null
+                persetujuanSudahDiberitahu = false
+                return@evaluateJavascript
+            }
             if (akun.persetujuanOtomatis) {
                 klikTombol(view, setuju = true)
                 beriTahu("Persetujuan otomatis", "Akun ${akun.name}: permintaan disetujui sendiri")
                 return@evaluateJavascript
+            }
+            // Persetujuan menunggu WAJIB diberitahukan walau relay mati.
+            // Dulu di sini langsung return, jadi notifikasi tidak pernah
+            // muncul untuk akun tanpa persetujuan otomatis + tanpa relay.
+            if (!persetujuanSudahDiberitahu) {
+                persetujuanSudahDiberitahu = true
+                beriTahu("Persetujuan menunggu",
+                    "Akun ${akun.name} minta persetujuan, buka untuk memutuskan")
             }
             if (!FiturStore.getRelayAktif(activity)) return@evaluateJavascript
             val sekarang = System.currentTimeMillis()
@@ -402,8 +425,10 @@ class AkunWebView(
         else "['tolak','batalkan','reject','deny','jangan izinkan']"
         val js = "(function(){var daftar=$daftar;" +
             "var tombol=[].slice.call(document.querySelectorAll('button,[role=button]'));" +
-            "for(var i=0;i<tombol.length;i++){var t=(tombol[i].innerText||'').trim().toLowerCase();" +
-            "if(t&&daftar.indexOf(t)>=0&&tombol[i].offsetParent!==null){tombol[i].click();return 'klik';}}return '';})();"
+            "for(var i=0;i<tombol.length;i++){var el=tombol[i];var r=el.getBoundingClientRect();" +
+            "var t=((el.innerText||'')+' '+(el.getAttribute('aria-label')||'')).trim().toLowerCase();" +
+            "if(t&&r.width>4&&r.height>4){for(var j=0;j<daftar.length;j++)" +
+            "if(t===daftar[j]||t.indexOf(daftar[j])===0){el.click();return 'klik';}}}return '';})();"
         view.evaluateJavascript(js, null)
     }
 
@@ -661,33 +686,6 @@ class AkunWebView(
     }
 
     private fun beriTahu(judul: String, isi: String) {
-        runCatching {
-            val nm = activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val suara = FiturStore.getNotifSuara(activity)
-            val channelId = if (suara) "akun_suara" else "akun_senyap"
-            val channel = NotificationChannel(
-                channelId, "Notifikasi akun", NotificationManager.IMPORTANCE_HIGH)
-            if (suara) channel.setSound(
-                android.media.RingtoneManager.getDefaultUri(
-                    android.media.RingtoneManager.TYPE_NOTIFICATION), null)
-            else channel.setSound(null, null)
-            nm.createNotificationChannel(channel)
-            val buka = Intent(activity, MainActivity::class.java)
-                .putExtra("akun_id", akun.id)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            val pending = android.app.PendingIntent.getActivity(
-                activity, akun.id.hashCode(), buka,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or
-                    android.app.PendingIntent.FLAG_IMMUTABLE)
-            val notif = NotificationCompat.Builder(activity, channelId)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle(judul)
-                .setContentText(isi)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(isi))
-                .setContentIntent(pending)
-                .setAutoCancel(true)
-                .build()
-            nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)
-        }
+        Notifikasi.kirim(activity, judul, isi, akun.id)
     }
 }

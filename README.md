@@ -40,6 +40,13 @@ Fungsi Diehao asli yang belum bisa di Android ini: chat native protokol
 langsung, Computer Use, ekstensi Chrome/Edge, kanal WeChat/QQ, dan
 proxy pool sing-box penuh.
 
+Avatar v1.3.4 (perbaikan sidebar profil tidak berubah): bacaan avatar
+halaman sekarang dicoba tertunda + retry berkala selama belum ada
+avatar (avatar SPA muncul belakangan sesudah page-finish), kandidat
+<img> dan background-image, rantai ambil fetch/canvas, avatar manual
+dari galeri di-decode sampling + rotasi EXIF dan pilihan akunnya
+persisten. Avatar tampil di sidebar penuh dan mini rail; logo Muse
+bawaan hanya fallback bila avatar kosong.
 Avatar v1.3.3: tiap akun di sidebar tampil avatarnya. Tahan akun ->
 "Ganti avatar akun" memilih gambar dari galeri (tersimpan per akun,
 terkunci, tidak ditimpa bacaan halaman), "Baca avatar dari halaman"

@@ -125,9 +125,19 @@ class MainActivity : AppCompatActivity() {
     private val pilihAvatar = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        val akun = akunAvatar ?: return@registerForActivityResult
+        // Id akun juga disimpan persisten: bila activity dibuat ulang
+        // selama pemilih galeri terbuka, pilihan tidak hilang diam-diam.
+        val prefs = getSharedPreferences("muse_switcher_ui", Context.MODE_PRIVATE)
+        val akun = akunAvatar
+            ?: sites.firstOrNull { it.id == prefs.getString("akun_avatar_id", null) }
         akunAvatar = null
+        prefs.edit().remove("akun_avatar_id").apply()
         if (uri == null) return@registerForActivityResult
+        if (akun == null) {
+            Toast.makeText(this, "Akun avatar tidak ketemu, coba lagi dari menu akun",
+                Toast.LENGTH_LONG).show()
+            return@registerForActivityResult
+        }
         if (AvatarStore.simpanManual(this, akun.id, uri)) {
             renderList()
             Toast.makeText(this, "Avatar ${akun.name} diganti", Toast.LENGTH_LONG).show()
@@ -363,7 +373,7 @@ class MainActivity : AppCompatActivity() {
         menuSidebar("Atur", primer = true) {
             bukaPengaturan.launch(Intent(this, PengaturanActivity::class.java))
         }
-        teksVersi = Design.centerText(this, "v1.3.2", 9.5f, Design.TEXT_MUTED)
+        teksVersi = Design.centerText(this, "v1.3.4", 9.5f, Design.TEXT_MUTED)
             .apply { setPadding(0, dp(12f), 0, 0) }
         sidebar.addView(teksVersi)
         sidebarView = sidebar
@@ -741,7 +751,9 @@ class MainActivity : AppCompatActivity() {
                 alpha = if (aktif) 1f else 0.85f
                 contentDescription = "Avatar ${site.name}"
             }
-            logoWrap.addView(img, FrameLayout.LayoutParams(dp(38f), dp(38f)))
+            logoWrap.addView(img, FrameLayout.LayoutParams(
+                dp(if (modeSidebar == "mini") 40f else 38f),
+                dp(if (modeSidebar == "mini") 40f else 38f)))
         } else if (SiteStore.hostOf(site.url).contains("muse.ai")) {
             val img = ImageView(this).apply {
                 setImageResource(R.mipmap.ic_launcher)
@@ -881,6 +893,8 @@ class MainActivity : AppCompatActivity() {
                     "Edit akun" -> showSiteSheet(site)
                     "Ganti avatar akun" -> {
                         akunAvatar = site
+                        getSharedPreferences("muse_switcher_ui", Context.MODE_PRIVATE)
+                            .edit().putString("akun_avatar_id", site.id).apply()
                         pilihAvatar.launch("image/*")
                     }
                     "Baca avatar dari halaman" -> {

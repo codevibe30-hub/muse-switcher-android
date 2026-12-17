@@ -3,6 +3,8 @@ package com.kuro.museswitcher
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import org.json.JSONObject
@@ -43,10 +45,43 @@ object AvatarStore {
         return runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull()
     }
 
-    /** Simpan avatar manual dari galeri. Terkunci dari probe halaman. */
+    /**
+     * Simpan avatar manual dari galeri. Terkunci dari probe halaman.
+     * Decode disampling (foto galeri besar tidak OOM/gagal diam-diam)
+     * dan rotasi EXIF diterapkan supaya avatar tidak miring.
+     */
     fun simpanManual(ctx: Context, id: String, uri: Uri): Boolean {
         val mentah = runCatching {
-            ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            val batas = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, batas)
+            }
+            var sampel = 1
+            while (maxOf(batas.outWidth, batas.outHeight) / (sampel * 2) >= 512) {
+                sampel *= 2
+            }
+            val opsi = BitmapFactory.Options().apply { inSampleSize = sampel }
+            val bmp = ctx.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opsi)
+            } ?: return@runCatching null
+            val orientasi = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.use {
+                    ExifInterface(it).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                }
+            }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+            val derajat = when (orientasi) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            if (derajat == 0f) bmp else Bitmap.createBitmap(
+                bmp, 0, 0, bmp.width, bmp.height,
+                Matrix().apply { postRotate(derajat) }, true
+            )
         }.getOrNull() ?: return false
         return tulis(berkasManual(ctx, id), mentah)
     }

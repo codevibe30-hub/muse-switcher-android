@@ -61,7 +61,9 @@ class AkunWebView(
     private var relayIdMenunggu: String? = null
     private var relayTerakhirMinta: Long = 0L
     private var kuotaTerakhirCek: Long = 0L
-    private var avatarTerakhirCek: Long = 0L
+    private var avatarTerakhirCoba: Long = 0L
+    private var avatarTerakhirSukses: Long = 0L
+    private var avatarSedangBaca = false
     private var dihancurkan = false
     private var tombolStopTerlihat = false
     private var stopHilangSejak: Long = 0L
@@ -83,7 +85,18 @@ class AkunWebView(
 
     private val putaranPemantau = object : Runnable {
         override fun run() {
-            if (!dihancurkan) periksaPersetujuan(webView)
+            if (!dihancurkan) {
+                periksaPersetujuan(webView)
+                // Avatar halaman SPA sering baru muncul jauh sesudah
+                // onPageFinished. Selama belum ada avatar tersimpan
+                // (dan tidak ada avatar manual terkunci), coba lagi
+                // berkala; kegagalan TIDAK mengunci percobaan berikut.
+                if (!AvatarStore.adaManual(activity, akun.id) &&
+                    !AvatarStore.adaOtomatis(activity, akun.id) &&
+                    System.currentTimeMillis() - avatarTerakhirCoba > 15000) {
+                    bacaAvatar(webView)
+                }
+            }
             penangan.postDelayed(this, 2000)
         }
     }
@@ -161,7 +174,17 @@ class AkunWebView(
                 if (!isPopup) {
                     suntikPlugin(view)
                     periksaKuota(view)
-                    bacaAvatar(view)
+                    // Avatar SPA belum tentu ada saat page-finish:
+                    // coba sekarang + tertunda, berhenti bila sukses.
+                    for (jeda in longArrayOf(0, 2000, 5000, 10000, 20000)) {
+                        penangan.postDelayed({
+                            if (!dihancurkan &&
+                                !AvatarStore.adaManual(activity, akun.id) &&
+                                System.currentTimeMillis() - avatarTerakhirSukses > 300000) {
+                                bacaAvatar(view)
+                            }
+                        }, jeda)
+                    }
                 }
             }
         }
@@ -438,69 +461,128 @@ class AkunWebView(
 
     /** Baca avatar sekarang juga (dari menu akun), abaikan jeda berkala. */
     fun bacaAvatarSekarang(selesai: (Boolean) -> Unit) {
-        avatarTerakhirCek = 0L
-        bacaAvatar(webView, selesai)
+        avatarTerakhirSukses = 0L
+        bacaAvatar(webView, selesai, paksa = true)
     }
 
     /**
-     * Baca avatar akun agent dari halaman Muse yang login: cari <img>
-     * yang mirip avatar (alt/class mengandung avatar/profile/agent,
-     * ukuran tampil 20-220px, mendekati persegi, bukan logo/ikon),
-     * gambar ke canvas jadi data URL, simpan sebagai avatar otomatis.
+     * Baca avatar akun agent dari halaman Muse yang login.
+     *
+     * Perbaikan v1.3.4 (sidebar profil tidak berubah di HP Baginda Raja):
+     * versi lama hanya mencoba sekali di onPageFinished — padahal avatar
+     * SPA baru dirender belakangan — dan kegagalan ikut kena throttle
+     * 5 menit tanpa retry, jadi avatar tidak pernah tersimpan dan sidebar
+     * (penuh maupun mini rail) selalu fallback logo Muse. Sekarang:
+     * percobaan tertunda + retry berkala selama belum ada avatar,
+     * kandidat <img> DAN background-image, rantai ambil gambar
+     * fetch -> canvas crossOrigin -> canvas elemen (taint tidak lagi
+     * diam-diam gagal), hasil ditunggu sampai 5 detik.
      * Avatar manual pengguna tidak ditimpa tampilannya (manual menang).
-     * Probe ini BELUM teruji di halaman Muse asli; bila tidak ketemu,
-     * logo bawaan / avatar manual tetap dipakai.
+     * Probe BELUM teruji di halaman Muse asli.
      */
-    private fun bacaAvatar(view: WebView, selesai: ((Boolean) -> Unit)? = null) {
+    private fun bacaAvatar(
+        view: WebView,
+        selesai: ((Boolean) -> Unit)? = null,
+        paksa: Boolean = false
+    ) {
+        if (avatarSedangBaca) { selesai?.invoke(false); return }
         val sekarang = System.currentTimeMillis()
-        if (sekarang - avatarTerakhirCek < 300000) { selesai?.invoke(false); return }
-        avatarTerakhirCek = sekarang
+        if (!paksa && sekarang - avatarTerakhirSukses < 300000) {
+            selesai?.invoke(false); return
+        }
+        avatarSedangBaca = true
+        avatarTerakhirCoba = sekarang
         val js = "(function(){window.__avatarMuse='';" +
-            "var imgs=document.images,best=null,skorTerbaik=-1;" +
-            "for(var i=0;i<imgs.length;i++){var im=imgs[i];" +
-            "var src=im.currentSrc||im.src||'';if(!src)continue;" +
+            "var kandidat=[];" +
+            "function nilai(el,src){if(!src)return;" +
             "var rendah=src.toLowerCase();" +
-            "if(/logo|favicon|sprite|\\.svg/.test(rendah))continue;" +
-            "var r=im.getBoundingClientRect();" +
-            "if(r.width<20||r.width>220||r.height<20||r.height>220)continue;" +
-            "var rasio=r.width/r.height;if(rasio<0.6||rasio>1.6)continue;" +
-            "var tanda=((im.alt||'')+' '+(im.className||'')+' '+(im.id||'')+' '+" +
-            "(im.getAttribute('aria-label')||'')).toLowerCase();" +
+            "if(/logo|favicon|sprite/.test(rendah))return;" +
+            "var r=el.getBoundingClientRect();" +
+            "if(r.width<16||r.width>260||r.height<16||r.height>260)return;" +
+            "var rasio=r.width/r.height;if(rasio<0.6||rasio>1.6)return;" +
+            "var tanda=((el.alt||'')+' '+(el.className||'')+' '+(el.id||'')+' '+" +
+            "(el.getAttribute&&el.getAttribute('aria-label')||'')+' '+" +
+            "(el.parentElement?(el.parentElement.className||''):''))" +
+            ".toLowerCase();" +
+            "if(/\\.svg/.test(rendah)&&!/avatar|profile|agent/.test(tanda))return;" +
             "var skor=0;" +
-            "if(/avatar|profile|profil|foto|agent|pengguna|user/.test(tanda))skor+=10;" +
-            "if(/icon|ikon/.test(tanda))skor-=5;" +
+            "if(/avatar|profile|profil|foto|agent|pengguna|user|account/.test(tanda))skor+=10;" +
+            "if(/icon|ikon|logo/.test(tanda))skor-=8;" +
+            "if(r.top<200)skor+=3;" +
+            "try{var br=parseFloat(getComputedStyle(el).borderRadius)||0;" +
+            "if(br>=r.width*0.35)skor+=3;}catch(e){}" +
+            "if(rasio>0.85&&rasio<1.18)skor+=2;" +
+            "if(r.width>=24&&r.width<=110)skor+=2;" +
             "skor+=Math.min(r.width,120)/60;" +
-            "if(skor>skorTerbaik){skorTerbaik=skor;best=im;}}" +
-            "if(!best)return 'tidak-ada';" +
-            "var sumber=best.currentSrc||best.src;" +
-            "function keCanvas(gambar){try{var c=document.createElement('canvas');" +
-            "c.width=256;c.height=256;var g=c.getContext('2d');" +
+            "kandidat.push({el:el,src:src,skor:skor});}" +
+            "var imgs=document.images;" +
+            "for(var i=0;i<imgs.length;i++){var im=imgs[i];" +
+            "var src=im.currentSrc||im.src||im.getAttribute('data-src')||'';" +
+            "if(!src&&im.srcset)src=im.srcset.split(',')[0].trim().split(' ')[0];" +
+            "nilai(im,src);}" +
+            "var semua=document.querySelectorAll('div,span,a,button');" +
+            "for(var j=0;j<semua.length&&j<900;j++){var el=semua[j];" +
+            "try{var bg=getComputedStyle(el).backgroundImage||'';" +
+            "var m=bg.match(/url\\([\"']?([^\"')]+)[\"']?\\)/);" +
+            "if(m)nilai(el,m[1]);}catch(e){}}" +
+            "if(!kandidat.length)return 'tidak-ada';" +
+            "kandidat.sort(function(a,b){return b.skor-a.skor;});" +
+            "var best=kandidat[0],sumber=best.src;" +
+            "function selesaiCanvas(gambar){try{" +
+            "var c=document.createElement('canvas');c.width=256;c.height=256;" +
+            "var g=c.getContext('2d');" +
             "var sisi=Math.min(gambar.naturalWidth,gambar.naturalHeight);" +
+            "if(!sisi)return false;" +
             "g.drawImage(gambar,(gambar.naturalWidth-sisi)/2," +
             "(gambar.naturalHeight-sisi)/2,sisi,sisi,0,0,256,256);" +
-            "window.__avatarMuse=c.toDataURL('image/jpeg',0.85);}catch(e){}}" +
-            "if(sumber.indexOf('data:')===0){window.__avatarMuse=sumber;return 'data';}" +
-            "var muat=new Image();muat.crossOrigin='anonymous';" +
-            "muat.onload=function(){keCanvas(muat);};" +
-            "muat.onerror=function(){fetch(sumber).then(function(r){return r.blob();})" +
+            "window.__avatarMuse=c.toDataURL('image/jpeg',0.85);return true;" +
+            "}catch(e){return false;}}" +
+            "function viaCanvas(){var muat=new Image();" +
+            "muat.crossOrigin='anonymous';" +
+            "muat.onload=function(){if(!selesaiCanvas(muat)&&best.el.tagName==='IMG')" +
+            "selesaiCanvas(best.el);};" +
+            "muat.onerror=function(){if(best.el.tagName==='IMG')" +
+            "selesaiCanvas(best.el);};" +
+            "muat.src=sumber;}" +
+            "if(sumber.indexOf('data:image')===0){" +
+            "window.__avatarMuse=sumber;return 'data';}" +
+            "fetch(sumber,{credentials:'include'})" +
+            ".then(function(r){if(!r.ok)throw 0;return r.blob();})" +
             ".then(function(b){var fr=new FileReader();" +
             "fr.onload=function(){window.__avatarMuse=fr.result;};" +
-            "fr.readAsDataURL(b);}).catch(function(){});};" +
-            "muat.src=sumber;return 'proses';})();"
+            "fr.onerror=function(){viaCanvas();};" +
+            "fr.readAsDataURL(b);})" +
+            ".catch(function(){viaCanvas();});" +
+            "return 'proses';})();"
         view.evaluateJavascript(js, null)
-        penangan.postDelayed({
-            if (dihancurkan) { selesai?.invoke(false); return@postDelayed }
+        // Tunggu hasil probe sampai 5 detik (fetch/canvas async).
+        var sisaCek = 10
+        fun cekHasil() {
+            if (dihancurkan) {
+                avatarSedangBaca = false; selesai?.invoke(false); return
+            }
             view.evaluateJavascript("window.__avatarMuse||''") { hasil ->
                 val dataUrl = runCatching {
                     JSONObject("{\"x\":" + (hasil ?: "null") + "}").optString("x")
                 }.getOrDefault("")
                 val ok = dataUrl.startsWith("data:image") &&
                     AvatarStore.simpanOtomatis(activity, akun.id, dataUrl)
-                if (ok) onInfoAkun()
-                selesai?.invoke(ok)
+                if (ok) {
+                    avatarSedangBaca = false
+                    avatarTerakhirSukses = System.currentTimeMillis()
+                    onInfoAkun()
+                    selesai?.invoke(true)
+                } else if (--sisaCek > 0) {
+                    penangan.postDelayed({ cekHasil() }, 500)
+                } else {
+                    avatarSedangBaca = false
+                    selesai?.invoke(false)
+                }
             }
-        }, 1200)
+        }
+        penangan.postDelayed({ cekHasil() }, 600)
     }
+
 
     /** Ubah teks "reset dalam 2 jam 15 menit" / "resets in 2h 15m" jadi waktu reset. */
     private fun hitungReset(teks: String): Long? {

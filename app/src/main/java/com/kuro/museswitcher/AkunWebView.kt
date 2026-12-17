@@ -79,6 +79,9 @@ class AkunWebView(
     private var tombolStopTerlihat = false
     private var persetujuanSudahDiberitahu = false
     private var stopHilangSejak: Long = 0L
+    private var stopTerlihatSejak: Long = 0L
+    /** Sidik pesan terakhir saat agent mulai jalan; pembanding anti-palsu. */
+    private var sidikAwalJalan: String = ""
 
     companion object {
         fun berkasSnapshot(ctx: Context, akunId: String) =
@@ -473,7 +476,7 @@ class AkunWebView(
             }.getOrDefault("")
             val o = runCatching { JSONObject(teksJson) }.getOrNull()
                 ?: return@evaluateJavascript
-            periksaSelesai(o.optString("stop").isNotBlank())
+            periksaSelesai(view, o.optString("stop").isNotBlank())
             val adaSetuju = o.optString("setuju").isNotBlank()
             if (!adaSetuju) {
                 relayIdMenunggu = null
@@ -482,7 +485,16 @@ class AkunWebView(
             }
             if (akun.persetujuanOtomatis) {
                 klikTombol(view, setuju = true)
-                beriTahu("Persetujuan otomatis", "Akun ${akun.name}: permintaan disetujui sendiri")
+                // Klik boleh berulang sampai tombol hilang, tapi
+                // notifikasinya jangan: maks sekali per menit per akun.
+                if (Notifikasi.klaimKejadian(
+                        activity, "setuju_otomatis_" + akun.id,
+                        o.optString("judul"), 60000L
+                    )
+                ) beriTahu(
+                    "Persetujuan otomatis",
+                    "Akun ${akun.name}: permintaan disetujui sendiri"
+                )
                 return@evaluateJavascript
             }
             // Persetujuan menunggu WAJIB diberitahukan walau relay mati.
@@ -529,21 +541,144 @@ class AkunWebView(
     }
 
     /**
-     * Deteksi agent selesai: tombol Stop terlihat lalu hilang. Selector teks
-     * ini BELUM teruji di halaman Muse asli.
+     * Deteksi agent selesai: tombol Stop terlihat lalu hilang.
+     *
+     * Perbaikan v1.3.7 (screenshot Baginda Raja: notifikasi cuma
+     * "agent tampaknya sudah selesai" dan muncul 3x dalam 3 menit):
+     * versi lama tidak pernah membaca isi pesan — teksnya generik
+     * hardcoded — dan tiap kedipan tombol Stop (antar tool-call /
+     * jeda streaming) dihitung selesai lagi dengan ID notifikasi baru
+     * sehingga menumpuk. Sekarang:
+     * 1. Stop harus terlihat terus >=4 detik dulu, lalu hilang stabil
+     *    >=6 detik, baru dihitung selesai (kedipan tidak memicu).
+     * 2. Isi notifikasi = cuplikan pesan terakhir agent yang dibaca
+     *    dari halaman, bukan teks generik. Teks generik hanya cadangan
+     *    bila bacaan halaman kosong.
+     * 3. Pesan yang sama tidak diberitahukan ulang dalam 10 menit
+     *    (klaim persisten per akun, lihat Notifikasi.klaimKejadian),
+     *    dan pesan yang tidak berubah sejak agent mulai jalan
+     *    (sidik awal) tidak diberitahukan sama sekali.
+     * Selector teks + probe pesan ini BELUM teruji di halaman Muse asli.
      */
-    private fun periksaSelesai(stopTerlihat: Boolean) {
+    private fun periksaSelesai(view: WebView, stopTerlihat: Boolean) {
         val sekarang = System.currentTimeMillis()
         if (stopTerlihat) {
-            tombolStopTerlihat = true
+            if (!tombolStopTerlihat) {
+                tombolStopTerlihat = true
+                stopTerlihatSejak = sekarang
+                sidikAwalJalan = ""
+                // Catat pesan terakhir sebelum jawaban baru jadi, supaya
+                // kedipan Stop tidak memberitahukan pesan lama.
+                bacaPesanTerakhir(view) { teks -> sidikAwalJalan = sidik(teks) }
+            }
             stopHilangSejak = 0L
         } else if (tombolStopTerlihat) {
-            if (stopHilangSejak == 0L) stopHilangSejak = sekarang
-            else if (sekarang - stopHilangSejak >= 4000) {
+            if (stopHilangSejak == 0L) {
+                stopHilangSejak = sekarang
+            } else if (sekarang - stopHilangSejak >= 6000) {
+                val jalanCukupLama = stopHilangSejak - stopTerlihatSejak >= 4000
                 tombolStopTerlihat = false
                 stopHilangSejak = 0L
-                beriTahu("Agent selesai", "Akun ${akun.name}: agent tampaknya sudah selesai")
+                stopTerlihatSejak = 0L
+                if (jalanCukupLama) beritahuSelesai(view)
             }
+        }
+    }
+
+    private fun sidik(teks: String): String =
+        if (teks.isBlank()) "" else teks.hashCode().toString()
+
+    /** Kirim notifikasi selesai berisi cuplikan pesan terakhir agent. */
+    private fun beritahuSelesai(view: WebView) {
+        bacaPesanTerakhir(view) { teks ->
+            if (dihancurkan) return@bacaPesanTerakhir
+            val bersih = teks.replace(Regex("\\s+"), " ").trim()
+            val sidikPesan = sidik(bersih)
+            // Tidak ada pesan baru sejak agent mulai jalan: kedipan
+            // tombol Stop, bukan kejadian selesai yang asli.
+            if (bersih.isNotBlank() && sidikPesan == sidikAwalJalan) return@bacaPesanTerakhir
+            val isi = if (bersih.isNotBlank()) {
+                if (bersih.length > 400) bersih.take(400).trimEnd() + "…" else bersih
+            } else {
+                "Agent tampaknya sudah selesai, buka untuk melihat hasilnya"
+            }
+            // Pesan sama (atau cadangan generik sama) tidak diulang
+            // dalam 10 menit, termasuk dari webview lain akun ini.
+            val kunciSidik = if (bersih.isNotBlank()) sidikPesan else "generik"
+            if (!Notifikasi.klaimKejadian(
+                    activity, "selesai_" + akun.id, kunciSidik, 10 * 60 * 1000L
+                )
+            ) return@bacaPesanTerakhir
+            beriTahu("${akun.name} · agent selesai", isi)
+        }
+    }
+
+    /**
+     * Baca pesan terakhir agent dari halaman. Berlapis dari yang paling
+     * spesifik: penanda role assistant -> class assistant/agent ->
+     * wadah markdown/prose -> article -> paragraf di main. Navigasi,
+     * sidebar, header, kolom pesan, dan tombol dibuang. Kandidat
+     * terakhir di DOM yang ukurannya wajar yang diambil; wadah raksasa
+     * (seluruh riwayat chat) diambil ekornya. Probe BELUM teruji di
+     * halaman Muse asli; hasil kosong ditangani pemanggil.
+     */
+    private fun bacaPesanTerakhir(view: WebView, selesai: (String) -> Unit) {
+        val js = """
+            (function(){
+            function bersih(t){return (t||'').replace(/\s+/g,' ').trim();}
+            function terlihat(el){var r=el.getBoundingClientRect();
+              if(r.width<40||r.height<10)return false;
+              var s=getComputedStyle(el);
+              return s.display!=='none'&&s.visibility!=='hidden'&&
+                parseFloat(s.opacity||'1')>0.05;}
+            function terlarang(el){
+              if(el.closest('nav,aside,header,footer,form,button,textarea,'+
+                '[contenteditable="true"],[role="navigation"],'+
+                '[role="banner"],[role="complementary"]'))return true;
+              if(el.querySelector('textarea,[contenteditable="true"]'))return true;
+              return false;}
+            function layak(el){
+              if(terlarang(el)||!terlihat(el))return '';
+              var t=bersih(el.innerText||el.textContent);
+              if(t.length<20)return '';
+              if(/^(kirim|send|stop|berhenti|hentikan|persetujuan|approve|allow)\b/i.test(t))return '';
+              return t;}
+            var tingkat=[
+              '[data-role="assistant"],[data-author="assistant"],'+
+                '[data-testid*="assistant" i],[data-message-author-role="assistant"]',
+              '[class*="assistant" i],[class*="agent-message" i],'+
+                '[class*="bot-message" i]',
+              '.markdown-body,.prose,[class*="markdown" i]',
+              'main article,main [role="article"],article',
+              'main p,main li,main pre'
+            ];
+            for(var i=0;i<tingkat.length;i++){
+              var els=document.querySelectorAll(tingkat[i]);
+              var kandidat=[];
+              for(var j=0;j<els.length;j++){
+                var t=layak(els[j]);
+                if(t)kandidat.push(t);
+              }
+              if(!kandidat.length)continue;
+              // Terakhir di DOM, tapi lewati wadah raksasa riwayat chat
+              // bila ada kandidat berukuran wajar sesudah/sebelumnya.
+              for(var k=kandidat.length-1;k>=0;k--){
+                if(kandidat[k].length<=3000)
+                  return JSON.stringify({teks:kandidat[k].slice(0,1200)});
+              }
+              var ekor=kandidat[kandidat.length-1];
+              return JSON.stringify({teks:ekor.slice(-1200)});
+            }
+            return JSON.stringify({teks:''});
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(js) { hasil ->
+            val teksJson = runCatching {
+                JSONObject("{\"x\":" + (hasil ?: "null") + "}").optString("x")
+            }.getOrDefault("")
+            val teks = runCatching { JSONObject(teksJson).optString("teks") }
+                .getOrDefault("")
+            selesai(teks)
         }
     }
 

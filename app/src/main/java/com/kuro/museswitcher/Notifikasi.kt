@@ -48,6 +48,28 @@ object Notifikasi {
         return "$teks ($jam)"
     }
 
+    /**
+     * Anti-dobel kejadian yang sama (v1.3.7): screenshot Baginda Raja
+     * menunjukkan 3x "Agent selesai" akun sama dalam 3 menit. Klaim ini
+     * persisten per kunci (akun+jenis) dan disinkronkan, jadi webview
+     * cache + layar penuh akun yang sama tidak bisa memberitahukan
+     * pesan yang sama dua kali, dan restart aplikasi tidak mengulanginya.
+     * Mengembalikan true hanya untuk pengklaim pertama dalam jeda itu.
+     */
+    @Synchronized
+    fun klaimKejadian(ctx: Context, kunci: String, sidik: String, jedaMs: Long): Boolean {
+        val p = prefs(ctx)
+        val sidikLama = p.getString("klaim_$kunci", null)
+        val waktuLama = p.getLong("klaim_waktu_$kunci", 0L)
+        val sekarang = System.currentTimeMillis()
+        if (sidikLama == sidik && sekarang - waktuLama < jedaMs) return false
+        p.edit()
+            .putString("klaim_$kunci", sidik)
+            .putLong("klaim_waktu_$kunci", sekarang)
+            .apply()
+        return true
+    }
+
     private fun catat(ctx: Context, teks: String) {
         prefs(ctx).edit()
             .putString("terakhir", teks)
@@ -114,7 +136,12 @@ object Notifikasi {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setDefaults(NotificationCompat.DEFAULT_VIBRATE)
                 .build()
-            nm.notify(idBerikut.incrementAndGet(), notif)
+            // ID stabil per akun+judul: notifikasi baru akun yang sama
+            // MENGGANTI yang lama di bilah, bukan menumpuk tiga-tiga.
+            val idNotif = if (akunId != null)
+                ("notif_${akunId}_$judul").hashCode() and 0x7fffffff
+            else idBerikut.incrementAndGet()
+            nm.notify(idNotif, notif)
             catat(ctx, "terkirim \"$judul\"")
             true
         }.getOrElse {

@@ -40,6 +40,16 @@ Fungsi Diehao asli yang belum bisa di Android ini: chat native protokol
 langsung, Computer Use, ekstensi Chrome/Edge, kanal WeChat/QQ, dan
 proxy pool sing-box penuh.
 
+Notifikasi v1.3.7 (isi pesan, anti-dobel): notifikasi agent selesai
+sekarang berisi cuplikan pesan terakhir agent yang dibaca dari halaman
+(judul "nama akun · agent selesai"), bukan teks generik. Tombol Stop
+harus terlihat terus >=4 detik lalu hilang stabil >=6 detik baru
+dihitung selesai, pesan yang sama tidak diberitahukan ulang dalam
+10 menit per akun (persisten, termasuk antar-webview akun yang sama),
+dan ID notifikasi stabil per akun+judul sehingga notifikasi baru
+mengganti yang lama di bilah, tidak menumpuk. Probe pesan terakhir
+belum teruji di halaman Muse asli; bila bacaan kosong, teks generik
+dipakai sebagai cadangan (tetap anti-dobel).
 Avatar v1.3.4 (perbaikan sidebar profil tidak berubah): bacaan avatar
 halaman sekarang dicoba tertunda + retry berkala selama belum ada
 avatar (avatar SPA muncul belakangan sesudah page-finish), kandidat

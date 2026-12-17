@@ -439,7 +439,7 @@ class MainActivity : AppCompatActivity() {
         menuSidebar("Atur", primer = true) {
             bukaPengaturan.launch(Intent(this, PengaturanActivity::class.java))
         }
-        teksVersi = Design.centerText(this, "v1.3.6", 9.5f, Design.TEXT_MUTED)
+        teksVersi = Design.centerText(this, "v1.3.7", 9.5f, Design.TEXT_MUTED)
             .apply { setPadding(0, dp(12f), 0, 0) }
         sidebar.addView(teksVersi)
         sidebarView = sidebar

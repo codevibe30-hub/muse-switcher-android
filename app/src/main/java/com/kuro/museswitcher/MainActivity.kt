@@ -48,6 +48,33 @@ class MainActivity : AppCompatActivity() {
     private var terpilihId: String? = null
     private var akunWeb: AkunWebView? = null
 
+    // Cache webview akun tetap hidup (v1.3.6): pindah akun menampilkan
+    // halaman terakhir seketika, tanpa hancur + load ulang dari nol.
+    // Maks 6 akun terakhir; yang paling lama tidak dibuka dihancurkan.
+    private val cacheWeb = LinkedHashMap<String, AkunWebView>(16, 0.75f, true)
+    private val penanganUi = android.os.Handler(android.os.Looper.getMainLooper())
+    private var overlaySnapshot: ImageView? = null
+
+    // Akun yang sudah hibernasi: tidak di-preload lagi sampai dibuka
+    // sendiri oleh pengguna.
+    private val akunHibernasi = mutableSetOf<String>()
+
+    /** Tiap menit: akun cache yang tidak dibuka 30 menit hibernasi.
+     *  Akun yang sedang terbuka tidak pernah dihentikan. */
+    private val pemeriksaHibernasi = object : Runnable {
+        override fun run() {
+            val sekarang = System.currentTimeMillis()
+            for ((id, web) in cacheWeb.entries.toList()) {
+                if (web !== akunWeb && sekarang - web.terakhirAktif > 30 * 60_000L) {
+                    cacheWeb.remove(id)
+                    akunHibernasi.add(id)
+                    web.hibernasi()
+                }
+            }
+            penanganUi.postDelayed(this, 60_000)
+        }
+    }
+
     // Mode sidebar (v1.3.2): "penuh" (86dp, logo+nama+usage),
     // "mini" (rail ikon saja 56dp), "sembunyi" (webview full +
     // tombol melayang di tepi kiri). Pilihan terakhir diingat.
@@ -235,6 +262,7 @@ class MainActivity : AppCompatActivity() {
             ?.takeIf { it in setOf("penuh", "mini") } ?: "penuh"
         setContentView(buildUi())
         renderList()
+        penanganUi.postDelayed(pemeriksaHibernasi, 60_000)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val wv = akunWeb?.webView
@@ -260,11 +288,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        akunWeb?.jeda()
+        // Semua akun cache dijeda (jeda() sendiri menghormati
+        // keep-alive/pantau latar); aktif juga menyimpan snapshot.
+        for (web in cacheWeb.values) web.jeda()
+        if (cacheWeb.isEmpty()) akunWeb?.jeda()
     }
 
     override fun onDestroy() {
-        akunWeb?.hancurkan()
+        penanganUi.removeCallbacksAndMessages(null)
+        for (web in cacheWeb.values) web.hancurkan()
+        cacheWeb.clear()
         akunWeb = null
         super.onDestroy()
     }
@@ -377,11 +410,17 @@ class MainActivity : AppCompatActivity() {
                 contentDescription = deskripsi
                 setOnClickListener { aksi() }
             }
+        // Tombol + tambah akun, tepat di atas ikon muat ulang.
+        val tombolTambah = ikonAkun("+", "Tambah akun") { showSiteSheet(null) }
+        val pTambah = LinearLayout.LayoutParams(-1, -2)
+        pTambah.topMargin = dp(10f)
+        tombolTambah.layoutParams = pTambah
+        sidebar.addView(tombolTambah)
         barisIkonAkun = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             val p = LinearLayout.LayoutParams(-1, -2)
-            p.topMargin = dp(10f)
+            p.topMargin = dp(6f)
             layoutParams = p
         }
         barisIkonAkun.addView(
@@ -400,7 +439,7 @@ class MainActivity : AppCompatActivity() {
         menuSidebar("Atur", primer = true) {
             bukaPengaturan.launch(Intent(this, PengaturanActivity::class.java))
         }
-        teksVersi = Design.centerText(this, "v1.3.5", 9.5f, Design.TEXT_MUTED)
+        teksVersi = Design.centerText(this, "v1.3.6", 9.5f, Design.TEXT_MUTED)
             .apply { setPadding(0, dp(12f), 0, 0) }
         sidebar.addView(teksVersi)
         sidebarView = sidebar
@@ -626,8 +665,15 @@ class MainActivity : AppCompatActivity() {
         listBox.removeAllViews()
         for (site in urut()) listBox.addView(itemSidebar(site, site.id == terpilihId))
         emptyBox.visibility = if (terpilih == null) View.VISIBLE else View.GONE
+        // Akun yang sudah dihapus tidak boleh hidup di cache.
+        val idHidup = sites.map { it.id }.toSet()
+        for (id in cacheWeb.keys.filter { it !in idHidup }) {
+            cacheWeb.remove(id)?.hancurkan()
+        }
         if (terpilih == null) {
-            if (akunWeb != null) { akunWeb?.hancurkan(); akunWeb = null }
+            for (web in cacheWeb.values) web.hancurkan()
+            cacheWeb.clear()
+            akunWeb = null
             return
         }
         if (akunWeb?.akun?.id != terpilih.id) pasangWebview(terpilih)
@@ -688,9 +734,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Tampilkan akun: bila webview-nya masih hidup di cache, halaman
+     * terakhir langsung tampil seketika (tanpa reload). Bila dingin,
+     * snapshot halaman terakhir ditampilkan selagi halaman asli dimuat,
+     * lalu akun lain yang pernah dibuka di-preload di latar.
+     */
     private fun pasangWebview(site: Site) {
-        akunWeb?.hancurkan()
-        akunWeb = null
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             AlertDialog.Builder(this)
                 .setTitle("Tidak didukung")
@@ -699,22 +749,127 @@ class MainActivity : AppCompatActivity() {
                 .show()
             return
         }
-        val web = AkunWebView(
-            this, site,
-            onProgress = { p ->
-                progress.progress = p
-                progress.visibility = if (p in 1..99) View.VISIBLE else View.GONE
-            },
-            mintaBerkas = { intent -> filePicker.launch(intent) },
-            mintaIzin = { izin -> runtimePerms.launch(izin) },
-            onInfoAkun = {
-                sites = SiteStore.load(this)
-                renderList()
-            }
-        )
+        // Snapshot akun yang ditinggalkan, untuk buka dingin berikutnya.
+        // Jam hibernasinya mulai dari saat ditinggalkan, bukan dibuka.
+        akunWeb?.takeIf { it.akun.id != site.id }?.let {
+            it.simpanSnapshot()
+            it.terakhirAktif = System.currentTimeMillis()
+        }
+        akunHibernasi.remove(site.id)
+        lepasOverlaySnapshot()
+        progress.visibility = View.GONE
+
+        val hidup = cacheWeb[site.id]
+        if (hidup != null) {
+            tandaiAktif(hidup)
+            akunWeb = hidup
+            webBox.bringChildToFront(hidup)
+            hidup.aktifkan()
+            jadwalkanPreload()
+            return
+        }
+        val web = buatWebview(site)
+        cacheWeb[site.id] = web
+        tandaiAktif(web)
         akunWeb = web
         webBox.addView(web, FrameLayout.LayoutParams(-1, -1))
+        tampilkanOverlaySnapshot(site)
         web.mulai()
+        pangkasCache()
+        jadwalkanPreload()
+    }
+
+    private fun buatWebview(site: Site): AkunWebView = AkunWebView(
+        this, site,
+        onProgress = { p ->
+            if (akunWeb?.akun?.id == site.id) {
+                progress.progress = p
+                progress.visibility = if (p in 1..99) View.VISIBLE else View.GONE
+            }
+        },
+        mintaBerkas = { intent -> filePicker.launch(intent) },
+        mintaIzin = { izin -> runtimePerms.launch(izin) },
+        onInfoAkun = {
+            sites = SiteStore.load(this)
+            renderList()
+        },
+        onHalamanSiap = {
+            if (akunWeb?.akun?.id == site.id) {
+                // Beri SPA sebentar untuk menggambar isi, lalu snapshot pergi.
+                penanganUi.postDelayed({ lepasOverlaySnapshot(animasi = true) }, 700)
+            }
+        }
+    )
+
+    private fun tandaiAktif(aktif: AkunWebView) {
+        for (web in cacheWeb.values) {
+            web.aktif = web === aktif
+            if (web !== aktif) web.webView.clearFocus()
+        }
+        aktif.aktif = true
+    }
+
+    /** Jaga cache maks 6 webview; yang paling lama tidak dibuka dihancurkan. */
+    private fun pangkasCache() {
+        while (cacheWeb.size > 6) {
+            val korban = cacheWeb.entries.firstOrNull { it.value !== akunWeb } ?: break
+            cacheWeb.remove(korban.key)
+            korban.value.hancurkan()
+        }
+    }
+
+    /**
+     * Preload maks 2 akun yang pernah dibuka, tertunda supaya akun aktif
+     * dapat jaringan duluan. Akun berproksi beda dilewati: proksi WebView
+     * Android global, preload-nya akan menggeser proksi akun aktif.
+     */
+    private fun jadwalkanPreload() {
+        val aktif = akunWeb ?: return
+        val kandidat = urut().filter {
+            it.id != aktif.akun.id && it.terakhirDibuka > 0 &&
+                it.id !in cacheWeb && it.id !in akunHibernasi &&
+                it.proxy == aktif.akun.proxy
+        }.take(2)
+        kandidat.forEachIndexed { i, site ->
+            penanganUi.postDelayed({
+                if (isFinishing || isDestroyed) return@postDelayed
+                if (site.id in cacheWeb || cacheWeb.size >= 6) return@postDelayed
+                if (sites.none { it.id == site.id }) return@postDelayed
+                val web = buatWebview(site)
+                web.aktif = false
+                cacheWeb[site.id] = web
+                webBox.addView(web, FrameLayout.LayoutParams(-1, -1))
+                akunWeb?.let { webBox.bringChildToFront(it) }
+                overlaySnapshot?.let { webBox.bringChildToFront(it) }
+                web.mulai()
+            }, 2500L + i * 3500L)
+        }
+    }
+
+    /** Snapshot halaman terakhir di atas webview dingin, pergi saat siap. */
+    private fun tampilkanOverlaySnapshot(site: Site) {
+        val bmp = AkunWebView.bacaSnapshot(this, site.id) ?: return
+        val img = ImageView(this).apply {
+            setImageBitmap(bmp)
+            scaleType = ImageView.ScaleType.FIT_XY
+            contentDescription = "Halaman terakhir ${site.name}"
+        }
+        overlaySnapshot = img
+        webBox.addView(img, FrameLayout.LayoutParams(-1, -1))
+        // Pengaman: snapshot tidak boleh menutupi halaman selamanya.
+        penanganUi.postDelayed({ lepasOverlaySnapshot(animasi = true) }, 12000)
+    }
+
+    private fun lepasOverlaySnapshot(animasi: Boolean = false) {
+        val img = overlaySnapshot ?: return
+        overlaySnapshot = null
+        if (animasi) {
+            img.animate().alpha(0f).setDuration(200).withEndAction {
+                (img.parent as? ViewGroup)?.removeView(img)
+            }.start()
+        } else {
+            (img.parent as? ViewGroup)?.removeView(img)
+        }
     }
 
     /** Item sidebar kecil: logo, nama, usage. Ketuk = ganti akun, tahan = menu. */
@@ -1015,8 +1170,11 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Hapus") { _, _ ->
                 sites.removeAll { it.id == site.id }
                 SiteStore.save(this, sites)
+                cacheWeb.remove(site.id)?.hancurkan()
+                if (akunWeb?.akun?.id == site.id) akunWeb = null
                 SiteActivity.clearProfile(this, site.id)
                 AvatarStore.hapusSemua(this, site.id)
+                AkunWebView.hapusSnapshot(this, site.id)
                 renderList()
                 Toast.makeText(this, "Akun dihapus", Toast.LENGTH_SHORT).show()
             }
@@ -1251,6 +1409,14 @@ class MainActivity : AppCompatActivity() {
                         persetujuanOtomatis = saklarPersetujuan.isChecked,
                         keepAlive = saklarKeepAlive.isChecked))
                 } else {
+                    // Alamat/proksi/zona berubah: webview cache lama basi,
+                    // buang supaya dibuat ulang dengan pengaturan baru.
+                    if (existing.url != url || existing.proxy != proxy ||
+                        existing.zonaWaktu != zona
+                    ) {
+                        cacheWeb.remove(existing.id)?.hancurkan()
+                        if (akunWeb?.akun?.id == existing.id) akunWeb = null
+                    }
                     existing.name = name
                     existing.url = url
                     existing.proxy = proxy

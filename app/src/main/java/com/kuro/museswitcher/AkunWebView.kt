@@ -50,10 +50,21 @@ class AkunWebView(
     private val onProgress: (Int) -> Unit = {},
     private val mintaBerkas: (Intent) -> Unit = {},
     private val mintaIzin: (Array<String>) -> Unit = {},
-    private val onInfoAkun: () -> Unit = {}
+    private val onInfoAkun: () -> Unit = {},
+    private val onHalamanSiap: () -> Unit = {}
 ) : FrameLayout(activity) {
 
     val webView: WebView = WebView(activity)
+
+    /** True bila akun ini yang sedang tampil; webview cache di latar false. */
+    var aktif: Boolean = true
+    var sudahDimulai: Boolean = false
+        private set
+    var halamanPernahSiap: Boolean = false
+        private set
+
+    /** Terakhir akun ini dibuka/ditinggalkan; dasar hibernasi 30 menit. */
+    var terakhirAktif: Long = System.currentTimeMillis()
     var fileCallback: ValueCallback<Array<Uri>>? = null
     var pendingPermission: PermissionRequest? = null
 
@@ -68,6 +79,22 @@ class AkunWebView(
     private var tombolStopTerlihat = false
     private var persetujuanSudahDiberitahu = false
     private var stopHilangSejak: Long = 0L
+
+    companion object {
+        fun berkasSnapshot(ctx: Context, akunId: String) =
+            java.io.File(ctx.filesDir, "snapshot-akun/$akunId.jpg")
+
+        fun bacaSnapshot(ctx: Context, akunId: String): android.graphics.Bitmap? =
+            runCatching {
+                val f = berkasSnapshot(ctx, akunId)
+                if (f.exists()) android.graphics.BitmapFactory.decodeFile(f.absolutePath)
+                else null
+            }.getOrNull()
+
+        fun hapusSnapshot(ctx: Context, akunId: String) {
+            runCatching { berkasSnapshot(ctx, akunId).delete() }
+        }
+    }
 
     private fun keepAliveAktif() = akun.keepAlive || FiturStore.getKeepAliveGlobal(activity)
 
@@ -111,9 +138,12 @@ class AkunWebView(
     }
 
     fun mulai(muatUrl: Boolean = true) {
+        if (sudahDimulai) { aktifkan(); return }
+        sudahDimulai = true
+        if (aktif) terakhirAktif = System.currentTimeMillis()
         PantauService.pakai(activity)
         terapkanProksi(akun.proxy)
-        if (muatUrl) webView.loadUrl(akun.url)
+        if (muatUrl) webView.loadUrl(urlPembuka())
         penangan.removeCallbacks(putaranPemantau)
         penangan.postDelayed(putaranPemantau, 3000)
         penangan.removeCallbacks(putaranKeepAlive)
@@ -121,6 +151,7 @@ class AkunWebView(
     }
 
     fun jeda() {
+        if (aktif) simpanSnapshot()
         runCatching { WebViewCompat.getProfile(webView).cookieManager.flush() }
         // Keep-alive / pantau latar menyala: WebView tidak dijeda supaya
         // sesi/agent dan pemantau notifikasi tetap jalan di latar.
@@ -128,6 +159,93 @@ class AkunWebView(
     }
 
     fun lanjut() { webView.onResume() }
+
+    /**
+     * Akun cache ditampilkan lagi: halaman terakhir langsung tampil
+     * seketika, TANPA loadUrl/reload. Hanya proksi global dipasang ulang
+     * ke proksi akun ini dan WebView dilanjutkan.
+     */
+    fun aktifkan() {
+        terakhirAktif = System.currentTimeMillis()
+        terapkanProksi(akun.proxy)
+        webView.onResume()
+    }
+
+    /** Halaman terakhir akun ini (host sama), supaya sesudah hibernasi
+     *  dibuka lagi kembali ke halaman yang sama, sesi tetap login. */
+    private fun urlPembuka(): String {
+        val tersimpan = activity.getSharedPreferences("muse_switcher_ui", Context.MODE_PRIVATE)
+            .getString("url_terakhir_" + akun.id, null)
+        if (tersimpan.isNullOrBlank()) return akun.url
+        val hostTersimpan = runCatching { Uri.parse(tersimpan).host }.getOrNull()
+        val hostAkun = runCatching { Uri.parse(akun.url).host }.getOrNull()
+        return if (hostTersimpan != null && hostTersimpan == hostAkun) tersimpan else akun.url
+    }
+
+    private fun simpanUrlTerakhir(url: String?) {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return
+        activity.getSharedPreferences("muse_switcher_ui", Context.MODE_PRIVATE).edit()
+            .putString("url_terakhir_" + akun.id, url).apply()
+    }
+
+    /**
+     * Hibernasi: webview dihancurkan untuk hemat memori/baterai, tapi
+     * profil sesi (cookie/storage) dan snapshot + URL terakhir tetap
+     * tersimpan, jadi dibuka lagi langsung tampil dan tetap login.
+     * Hanya untuk akun yang TIDAK sedang terbuka.
+     */
+    fun hibernasi() {
+        simpanUrlTerakhir(webView.url)
+        runCatching { WebViewCompat.getProfile(webView).cookieManager.flush() }
+        runCatching { webView.stopLoading() }
+        runCatching { webView.onPause() }
+        hancurkan()
+    }
+
+    /**
+     * Simpan snapshot halaman terakhir (privat di filesDir) supaya buka
+     * akun dari dingin langsung menampilkan isi terakhir selagi halaman
+     * asli dimuat, bukan layar putih pemanasan.
+     */
+    fun simpanSnapshot() {
+        if (!halamanPernahSiap || dihancurkan) return
+        if (android.os.Build.VERSION.SDK_INT < 26) return
+        if (webView.width <= 0 || webView.height <= 0) return
+        runCatching {
+            val lokasi = IntArray(2)
+            webView.getLocationInWindow(lokasi)
+            val rect = android.graphics.Rect(
+                lokasi[0], lokasi[1],
+                lokasi[0] + webView.width, lokasi[1] + webView.height
+            )
+            val bmp = android.graphics.Bitmap.createBitmap(
+                webView.width, webView.height, android.graphics.Bitmap.Config.ARGB_8888
+            )
+            android.view.PixelCopy.request(
+                activity.window, rect, bmp,
+                { hasil ->
+                    if (hasil == android.view.PixelCopy.SUCCESS) {
+                        Thread {
+                            runCatching {
+                                val kecil = android.graphics.Bitmap.createScaledBitmap(
+                                    bmp, (bmp.width / 2).coerceAtLeast(1),
+                                    (bmp.height / 2).coerceAtLeast(1), true
+                                )
+                                val berkas = berkasSnapshot(activity, akun.id)
+                                berkas.parentFile?.mkdirs()
+                                berkas.outputStream().use { out ->
+                                    kecil.compress(
+                                        android.graphics.Bitmap.CompressFormat.JPEG, 70, out
+                                    )
+                                }
+                            }
+                        }.start()
+                    }
+                },
+                penangan
+            )
+        }
+    }
 
     fun hancurkan() {
         if (!dihancurkan) PantauService.lepas(activity)
@@ -142,6 +260,9 @@ class AkunWebView(
 
     private fun configure(wv: WebView, isPopup: Boolean) {
         wv.settings.apply {
+            // Raster di luar layar: permukaan halaman tetap siap digambar
+            // seketika saat akun cache ditampilkan lagi.
+            offscreenPreRaster = true
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
@@ -174,6 +295,11 @@ class AkunWebView(
 
             override fun onPageFinished(view: WebView, url: String?) {
                 profileCookies.flush()
+                if (!isPopup) {
+                    halamanPernahSiap = true
+                    simpanUrlTerakhir(url)
+                    onHalamanSiap()
+                }
                 terapkanZonaWaktu(view)
                 if (!isPopup) {
                     suntikPlugin(view)
@@ -233,6 +359,8 @@ class AkunWebView(
                 filePathCallback: ValueCallback<Array<Uri>>,
                 fileChooserParams: FileChooserParams
             ): Boolean {
+                // Webview cache di latar tidak boleh membuka pemilih berkas.
+                if (!aktif) return false
                 fileCallback?.onReceiveValue(null)
                 fileCallback = filePathCallback
                 val intent = fileChooserParams.createIntent().apply {

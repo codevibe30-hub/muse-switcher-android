@@ -158,6 +158,8 @@ class SiteActivity : AppCompatActivity() {
         }
         if (!hanyaWebview) root.addView(progress, LinearLayout.LayoutParams(-1, dp(3f)))
 
+        var overlay: android.widget.ImageView? = null
+        val penangan = android.os.Handler(android.os.Looper.getMainLooper())
         val web = AkunWebView(
             this, akun,
             onProgress = { p ->
@@ -165,11 +167,35 @@ class SiteActivity : AppCompatActivity() {
                 progress.visibility = if (p in 1..99) View.VISIBLE else View.GONE
             },
             mintaBerkas = { intent -> filePicker.launch(intent) },
-            mintaIzin = { izin -> runtimePerms.launch(izin) }
+            mintaIzin = { izin -> runtimePerms.launch(izin) },
+            onHalamanSiap = {
+                penangan.postDelayed({
+                    overlay?.let { img ->
+                        img.animate().alpha(0f).setDuration(200).withEndAction {
+                            (img.parent as? android.view.ViewGroup)?.removeView(img)
+                        }.start()
+                    }
+                    overlay = null
+                }, 700)
+            }
         )
         akunWeb = web
         val frame = FrameLayout(this)
         frame.addView(web, FrameLayout.LayoutParams(-1, -1))
+        // Snapshot halaman terakhir langsung tampil selagi halaman asli
+        // dimuat, bukan layar putih pemanasan.
+        AkunWebView.bacaSnapshot(this, akun.id)?.let { bmp ->
+            val img = android.widget.ImageView(this).apply {
+                setImageBitmap(bmp)
+                scaleType = android.widget.ImageView.ScaleType.FIT_XY
+                contentDescription = "Halaman terakhir ${akun.name}"
+            }
+            overlay = img
+            frame.addView(img, FrameLayout.LayoutParams(-1, -1))
+            penangan.postDelayed({
+                (img.parent as? android.view.ViewGroup)?.removeView(img)
+            }, 12000)
+        }
         if (hanyaWebview) frame.addView(progress, FrameLayout.LayoutParams(-1, dp(3f)))
         root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
 

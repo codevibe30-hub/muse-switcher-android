@@ -49,6 +49,21 @@ class MainActivity : AppCompatActivity() {
     private var terpilihId: String? = null
     private var akunWeb: AkunWebView? = null
 
+    // Mode sidebar (v1.3.2): "penuh" (86dp, logo+nama+usage),
+    // "mini" (rail ikon saja 56dp), "sembunyi" (webview full +
+    // tombol melayang di tepi kiri). Pilihan terakhir diingat.
+    private var modeSidebar: String = "penuh"
+    private var modeTerakhirTerlihat: String = "penuh"
+    private lateinit var sidebarView: LinearLayout
+    private lateinit var utamaView: LinearLayout
+    private lateinit var tombolTampil: TextView
+    private lateinit var teksSwitcher: TextView
+    private lateinit var teksVersi: TextView
+    private lateinit var barisToggle: LinearLayout
+    private lateinit var tombolKecilkan: TextView
+    private lateinit var tombolPerluas: TextView
+    private lateinit var tombolSembunyikan: TextView
+
     private val filePicker = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -178,6 +193,11 @@ class MainActivity : AppCompatActivity() {
         terpilihId = intent?.getStringExtra("akun_id")
             ?: getSharedPreferences("muse_switcher_ui", Context.MODE_PRIVATE)
                 .getString("akun_terpilih", null)
+        val prefsUi = getSharedPreferences("muse_switcher_ui", Context.MODE_PRIVATE)
+        modeSidebar = prefsUi.getString("sidebar_mode", "penuh")
+            ?.takeIf { it in setOf("penuh", "mini", "sembunyi") } ?: "penuh"
+        modeTerakhirTerlihat = prefsUi.getString("sidebar_mode_terlihat", "penuh")
+            ?.takeIf { it in setOf("penuh", "mini") } ?: "penuh"
         setContentView(buildUi())
         renderList()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -221,11 +241,16 @@ class MainActivity : AppCompatActivity() {
      * utama langsung webview akun terpilih dalam bingkai kaca membulat.
      */
     private fun buildUi(): View {
+        // Bingkai luar menampung tombol melayang penampil sidebar
+        // saat sidebar disembunyikan.
+        val bingkai = FrameLayout(this).apply {
+            background = Design.backgroundGradient()
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = Design.backgroundGradient()
             setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
         }
+        bingkai.addView(root, FrameLayout.LayoutParams(-1, -1))
 
         // ---------- Sidebar kaca melayang ----------
         val sidebar = LinearLayout(this).apply {
@@ -245,8 +270,39 @@ class MainActivity : AppCompatActivity() {
         val logoParams = LinearLayout.LayoutParams(dp(42f), dp(42f))
         logoParams.gravity = Gravity.CENTER_HORIZONTAL
         sidebar.addView(logo, logoParams)
-        sidebar.addView(Design.centerText(this, "Switcher", 10.5f, Design.TEXT_SUB, Typeface.BOLD)
-            .apply { setPadding(0, dp(6f), 0, dp(10f)) })
+        teksSwitcher = Design.centerText(this, "Switcher", 10.5f, Design.TEXT_SUB, Typeface.BOLD)
+            .apply { setPadding(0, dp(6f), 0, dp(8f)) }
+        sidebar.addView(teksSwitcher)
+        // Toggle mode sidebar: kecilkan jadi rail ikon / perluas lagi /
+        // sembunyikan total (webview full). Yang tampil menyesuaikan mode.
+        fun tombolToggle(teks: String, deskripsi: String, aksi: () -> Unit): TextView =
+            Design.centerText(this, teks, 15f, Design.PRIMARY, Typeface.BOLD).apply {
+                background = Design.pill(this@MainActivity, Design.GLASS_FILL_SOFT)
+                setPadding(dp(4f), dp(5f), dp(4f), dp(5f))
+                isClickable = true
+                contentDescription = deskripsi
+                setOnClickListener { aksi() }
+            }
+        tombolKecilkan = tombolToggle("‹", "Kecilkan sidebar jadi ikon saja") {
+            setModeSidebar("mini")
+        }
+        tombolPerluas = tombolToggle("›", "Perluas sidebar") {
+            setModeSidebar("penuh")
+        }
+        tombolSembunyikan = tombolToggle("«", "Sembunyikan sidebar") {
+            setModeSidebar("sembunyi")
+            Toast.makeText(this,
+                "Sidebar disembunyikan. Ketuk tombol › di tepi kiri untuk menampilkan lagi.",
+                Toast.LENGTH_LONG).show()
+        }
+        barisToggle = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            val p = LinearLayout.LayoutParams(-1, -2)
+            p.bottomMargin = dp(10f)
+            layoutParams = p
+        }
+        sidebar.addView(barisToggle)
         sidebar.addView(View(this).apply { setBackgroundColor(Design.SIDEBAR_LINE) },
             LinearLayout.LayoutParams(-1, dp(1f)))
 
@@ -281,8 +337,10 @@ class MainActivity : AppCompatActivity() {
         menuSidebar("Atur", primer = true) {
             bukaPengaturan.launch(Intent(this, PengaturanActivity::class.java))
         }
-        sidebar.addView(Design.centerText(this, "v1.3.1", 9.5f, Design.TEXT_MUTED)
-            .apply { setPadding(0, dp(12f), 0, 0) })
+        teksVersi = Design.centerText(this, "v1.3.2", 9.5f, Design.TEXT_MUTED)
+            .apply { setPadding(0, dp(12f), 0, 0) }
+        sidebar.addView(teksVersi)
+        sidebarView = sidebar
         root.addView(sidebar, LinearLayout.LayoutParams(dp(86f), -1))
 
         // ---------- Isi utama: webview akun terpilih ----------
@@ -389,14 +447,81 @@ class MainActivity : AppCompatActivity() {
         }
         webBox.addView(emptyBox, FrameLayout.LayoutParams(-1, -1))
         utama.addView(webBox)
+        utamaView = utama
         root.addView(utama)
 
-        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+        // Tombol melayang di tepi kiri untuk memunculkan sidebar lagi
+        // saat disembunyikan; hanya tampil di mode sembunyi.
+        tombolTampil = Design.centerText(this, "›", 24f, Design.PRIMARY, Typeface.BOLD).apply {
+            background = Design.pill(this@MainActivity, Design.GLASS_FILL_STRONG)
+            elevation = dp(8f).toFloat()
+            isClickable = true
+            contentDescription = "Tampilkan sidebar"
+            visibility = View.GONE
+            setOnClickListener { setModeSidebar(modeTerakhirTerlihat) }
+        }
+        bingkai.addView(tombolTampil, FrameLayout.LayoutParams(
+            dp(38f), dp(84f), Gravity.START or Gravity.CENTER_VERTICAL
+        ).apply { leftMargin = dp(2f) })
+
+        ViewCompat.setOnApplyWindowInsetsListener(bingkai) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             root.setPadding(dp(10f), bars.top + dp(10f), dp(10f), bars.bottom + dp(10f))
             insets
         }
-        return root
+        terapkanModeSidebar()
+        return bingkai
+    }
+
+    /** Ganti mode sidebar dan ingat pilihannya. */
+    private fun setModeSidebar(mode: String) {
+        modeSidebar = mode
+        if (mode != "sembunyi") modeTerakhirTerlihat = mode
+        getSharedPreferences("muse_switcher_ui", Context.MODE_PRIVATE).edit()
+            .putString("sidebar_mode", modeSidebar)
+            .putString("sidebar_mode_terlihat", modeTerakhirTerlihat)
+            .apply()
+        terapkanModeSidebar()
+        renderList()
+    }
+
+    /**
+     * Terapkan mode sidebar ke tampilan: penuh 86dp, mini rail ikon
+     * 56dp, sembunyi hilang total (webview full + tombol melayang).
+     */
+    private fun terapkanModeSidebar() {
+        if (!::sidebarView.isInitialized) return
+        val sembunyi = modeSidebar == "sembunyi"
+        val mini = modeSidebar == "mini"
+        sidebarView.visibility = if (sembunyi) View.GONE else View.VISIBLE
+        sidebarView.layoutParams = LinearLayout.LayoutParams(
+            dp(if (mini) 56f else 86f), -1
+        )
+        sidebarView.setPadding(
+            dp(if (mini) 6f else 8f), dp(14f),
+            dp(if (mini) 6f else 8f), dp(12f)
+        )
+        (utamaView.layoutParams as LinearLayout.LayoutParams).leftMargin =
+            if (sembunyi) 0 else dp(10f)
+        utamaView.requestLayout()
+        tombolTampil.visibility = if (sembunyi) View.VISIBLE else View.GONE
+        teksSwitcher.visibility = if (mini) View.GONE else View.VISIBLE
+        teksVersi.visibility = if (mini) View.GONE else View.VISIBLE
+        // Baris toggle: penuh = [‹ kecilkan][« sembunyikan] sebelahan;
+        // mini = [› perluas] di atas [« sembunyikan], bertumpuk.
+        barisToggle.removeAllViews()
+        barisToggle.orientation =
+            if (mini) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        fun tambahToggle(tombol: TextView, pertama: Boolean) {
+            val p = if (mini) LinearLayout.LayoutParams(-1, -2)
+                else LinearLayout.LayoutParams(0, -2, 1f)
+            if (!pertama) {
+                if (mini) p.topMargin = dp(6f) else p.leftMargin = dp(6f)
+            }
+            barisToggle.addView(tombol, p)
+        }
+        tambahToggle(if (mini) tombolPerluas else tombolKecilkan, pertama = true)
+        tambahToggle(tombolSembunyikan, pertama = false)
     }
 
     private fun dp(v: Float): Int = Design.dp(this, v)
@@ -603,6 +728,11 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams(dp(10f), dp(10f), Gravity.TOP or Gravity.END))
         }
         item.addView(logoWrap, LinearLayout.LayoutParams(dp(38f), dp(38f)))
+        // Mode mini: rail ikon saja, nama/usage/countdown/bar disembunyikan.
+        if (modeSidebar == "mini") {
+            item.contentDescription = site.name
+            return item
+        }
         item.addView(Design.centerText(this, site.name, 10.5f,
             if (aktif) Design.TEXT_MAIN else Design.TEXT_SUB,
             if (aktif) Typeface.BOLD else Typeface.NORMAL).apply {

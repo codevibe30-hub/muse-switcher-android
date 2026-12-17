@@ -40,6 +40,10 @@ Fungsi Diehao asli yang belum bisa di Android ini: chat native protokol
 langsung, Computer Use, ekstensi Chrome/Edge, kanal WeChat/QQ, dan
 proxy pool sing-box penuh.
 
+Tampilan v1.3.2: sidebar bisa dikecilkan jadi rail ikon saja (tombol ‹)
+atau disembunyikan total (tombol «) supaya webview full; saat sembunyi,
+tombol melayang › di tepi kiri memunculkannya lagi. Pilihan mode
+terakhir diingat.
 Tampilan v1.3.1: sidebar hanya berisi akun dan tombol Atur; semua
 menu lain (+ Tambah Akun, Smart Switch, Cari, Catatan, Grup, Skill,
 Cadangan) pindah ke dalam halaman Pengaturan.

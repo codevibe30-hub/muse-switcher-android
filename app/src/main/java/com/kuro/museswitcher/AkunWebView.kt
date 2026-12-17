@@ -61,6 +61,7 @@ class AkunWebView(
     private var relayIdMenunggu: String? = null
     private var relayTerakhirMinta: Long = 0L
     private var kuotaTerakhirCek: Long = 0L
+    private var avatarTerakhirCek: Long = 0L
     private var dihancurkan = false
     private var tombolStopTerlihat = false
     private var stopHilangSejak: Long = 0L
@@ -160,6 +161,7 @@ class AkunWebView(
                 if (!isPopup) {
                     suntikPlugin(view)
                     periksaKuota(view)
+                    bacaAvatar(view)
                 }
             }
         }
@@ -432,6 +434,72 @@ class AkunWebView(
                 onInfoAkun()
             }
         }
+    }
+
+    /** Baca avatar sekarang juga (dari menu akun), abaikan jeda berkala. */
+    fun bacaAvatarSekarang(selesai: (Boolean) -> Unit) {
+        avatarTerakhirCek = 0L
+        bacaAvatar(webView, selesai)
+    }
+
+    /**
+     * Baca avatar akun agent dari halaman Muse yang login: cari <img>
+     * yang mirip avatar (alt/class mengandung avatar/profile/agent,
+     * ukuran tampil 20-220px, mendekati persegi, bukan logo/ikon),
+     * gambar ke canvas jadi data URL, simpan sebagai avatar otomatis.
+     * Avatar manual pengguna tidak ditimpa tampilannya (manual menang).
+     * Probe ini BELUM teruji di halaman Muse asli; bila tidak ketemu,
+     * logo bawaan / avatar manual tetap dipakai.
+     */
+    private fun bacaAvatar(view: WebView, selesai: ((Boolean) -> Unit)? = null) {
+        val sekarang = System.currentTimeMillis()
+        if (sekarang - avatarTerakhirCek < 300000) { selesai?.invoke(false); return }
+        avatarTerakhirCek = sekarang
+        val js = "(function(){window.__avatarMuse='';" +
+            "var imgs=document.images,best=null,skorTerbaik=-1;" +
+            "for(var i=0;i<imgs.length;i++){var im=imgs[i];" +
+            "var src=im.currentSrc||im.src||'';if(!src)continue;" +
+            "var rendah=src.toLowerCase();" +
+            "if(/logo|favicon|sprite|\\.svg/.test(rendah))continue;" +
+            "var r=im.getBoundingClientRect();" +
+            "if(r.width<20||r.width>220||r.height<20||r.height>220)continue;" +
+            "var rasio=r.width/r.height;if(rasio<0.6||rasio>1.6)continue;" +
+            "var tanda=((im.alt||'')+' '+(im.className||'')+' '+(im.id||'')+' '+" +
+            "(im.getAttribute('aria-label')||'')).toLowerCase();" +
+            "var skor=0;" +
+            "if(/avatar|profile|profil|foto|agent|pengguna|user/.test(tanda))skor+=10;" +
+            "if(/icon|ikon/.test(tanda))skor-=5;" +
+            "skor+=Math.min(r.width,120)/60;" +
+            "if(skor>skorTerbaik){skorTerbaik=skor;best=im;}}" +
+            "if(!best)return 'tidak-ada';" +
+            "var sumber=best.currentSrc||best.src;" +
+            "function keCanvas(gambar){try{var c=document.createElement('canvas');" +
+            "c.width=256;c.height=256;var g=c.getContext('2d');" +
+            "var sisi=Math.min(gambar.naturalWidth,gambar.naturalHeight);" +
+            "g.drawImage(gambar,(gambar.naturalWidth-sisi)/2," +
+            "(gambar.naturalHeight-sisi)/2,sisi,sisi,0,0,256,256);" +
+            "window.__avatarMuse=c.toDataURL('image/jpeg',0.85);}catch(e){}}" +
+            "if(sumber.indexOf('data:')===0){window.__avatarMuse=sumber;return 'data';}" +
+            "var muat=new Image();muat.crossOrigin='anonymous';" +
+            "muat.onload=function(){keCanvas(muat);};" +
+            "muat.onerror=function(){fetch(sumber).then(function(r){return r.blob();})" +
+            ".then(function(b){var fr=new FileReader();" +
+            "fr.onload=function(){window.__avatarMuse=fr.result;};" +
+            "fr.readAsDataURL(b);}).catch(function(){});};" +
+            "muat.src=sumber;return 'proses';})();"
+        view.evaluateJavascript(js, null)
+        penangan.postDelayed({
+            if (dihancurkan) { selesai?.invoke(false); return@postDelayed }
+            view.evaluateJavascript("window.__avatarMuse||''") { hasil ->
+                val dataUrl = runCatching {
+                    JSONObject("{\"x\":" + (hasil ?: "null") + "}").optString("x")
+                }.getOrDefault("")
+                val ok = dataUrl.startsWith("data:image") &&
+                    AvatarStore.simpanOtomatis(activity, akun.id, dataUrl)
+                if (ok) onInfoAkun()
+                selesai?.invoke(ok)
+            }
+        }, 1200)
     }
 
     /** Ubah teks "reset dalam 2 jam 15 menit" / "resets in 2h 15m" jadi waktu reset. */

@@ -40,6 +40,14 @@ Fungsi Diehao asli yang belum bisa di Android ini: chat native protokol
 langsung, Computer Use, ekstensi Chrome/Edge, kanal WeChat/QQ, dan
 proxy pool sing-box penuh.
 
+Avatar v1.3.3: tiap akun di sidebar tampil avatarnya. Tahan akun ->
+"Ganti avatar akun" memilih gambar dari galeri (tersimpan per akun,
+terkunci, tidak ditimpa bacaan halaman), "Baca avatar dari halaman"
+membaca avatar dari halaman Muse akun yang login, "Hapus avatar
+manual" kembali ke avatar halaman/logo bawaan. Logo Muse bawaan
+tetap jadi fallback. Avatar ikut cadangan berkas dan cadangan penuh
+(WebDAV/terenkripsi). Baca avatar dari halaman belum teruji di
+halaman Muse asli.
 Tampilan v1.3.2: sidebar bisa dikecilkan jadi rail ikon saja (tombol ‹)
 atau disembunyikan total (tombol «) supaya webview full; saat sembunyi,
 tombol melayang › di tepi kiri memunculkannya lagi. Pilihan mode

@@ -108,12 +108,31 @@ class MainActivity : AppCompatActivity() {
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         runCatching {
+            val isi = org.json.JSONObject(SiteStore.toJson(sites))
+                .put("avatar", AvatarStore.untukCadangan(this, sites))
             contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(SiteStore.toJson(sites).toByteArray(Charsets.UTF_8))
+                out.write(isi.toString(2).toByteArray(Charsets.UTF_8))
             }
             Toast.makeText(this, "Cadangan tersimpan (tanpa sesi login)", Toast.LENGTH_LONG).show()
         }.onFailure {
             Toast.makeText(this, "Cadangan gagal disimpan", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private var akunAvatar: Site? = null
+
+    /** Pilih gambar avatar manual dari galeri untuk satu akun. */
+    private val pilihAvatar = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val akun = akunAvatar ?: return@registerForActivityResult
+        akunAvatar = null
+        if (uri == null) return@registerForActivityResult
+        if (AvatarStore.simpanManual(this, akun.id, uri)) {
+            renderList()
+            Toast.makeText(this, "Avatar ${akun.name} diganti", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(this, "Gambar avatar tidak terbaca", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -160,7 +179,14 @@ class MainActivity : AppCompatActivity() {
             require(masuk.isNotEmpty()) { "kosong" }
             // Akun hasil impor diberi identitas baru supaya sesi login lama
             // tidak tertimpa; pengguna login sendiri di tiap akun.
-            for (s in masuk) sites.add(s.copy(id = SiteStore.newId()))
+            val petaAvatar = runCatching {
+                org.json.JSONObject(raw).optJSONObject("avatar")
+            }.getOrNull()
+            for (s in masuk) {
+                val salinan = s.copy(id = SiteStore.newId())
+                sites.add(salinan)
+                AvatarStore.pulihkan(this, salinan.id, petaAvatar?.optJSONObject(s.id))
+            }
             SiteStore.save(this, sites)
             renderList()
             Toast.makeText(this, "${masuk.size} akun terimpor, silakan login di tiap akun", Toast.LENGTH_LONG).show()
@@ -703,7 +729,20 @@ class MainActivity : AppCompatActivity() {
             layoutParams = p
         }
         val logoWrap = FrameLayout(this)
-        if (SiteStore.hostOf(site.url).contains("muse.ai")) {
+        val avatarBmp = AvatarStore.bitmap(this, site.id)
+        if (avatarBmp != null) {
+            // Avatar akun agent: manual dari galeri, atau terbaca dari
+            // halaman Muse. Logo bawaan hanya fallback bila kosong.
+            val img = ImageView(this).apply {
+                setImageBitmap(avatarBmp)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = Design.rounded(this@MainActivity, Color.WHITE, 12f, Design.GLASS_EDGE)
+                clipToOutline = true
+                alpha = if (aktif) 1f else 0.85f
+                contentDescription = "Avatar ${site.name}"
+            }
+            logoWrap.addView(img, FrameLayout.LayoutParams(dp(38f), dp(38f)))
+        } else if (SiteStore.hostOf(site.url).contains("muse.ai")) {
             val img = ImageView(this).apply {
                 setImageResource(R.mipmap.ic_launcher)
                 scaleType = ImageView.ScaleType.CENTER_CROP
@@ -816,7 +855,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSiteActions(site: Site) {
-        val pilihan = mutableListOf("Buka akun", "Edit akun")
+        val pilihan = mutableListOf("Buka akun", "Edit akun", "Ganti avatar akun",
+            "Baca avatar dari halaman")
+        if (AvatarStore.adaManual(this, site.id))
+            pilihan.add("Hapus avatar manual")
         pilihan.add(if (site.disematkan) "Lepas sematan" else "Sematkan di atas")
         if (site.konteks.isNotBlank()) {
             pilihan.add("Salin konteks serah-terima")
@@ -837,6 +879,34 @@ class MainActivity : AppCompatActivity() {
                 when (pilihan[which]) {
                     "Buka akun" -> openSite(site)
                     "Edit akun" -> showSiteSheet(site)
+                    "Ganti avatar akun" -> {
+                        akunAvatar = site
+                        pilihAvatar.launch("image/*")
+                    }
+                    "Baca avatar dari halaman" -> {
+                        if (akunWeb?.akun?.id == site.id) {
+                            Toast.makeText(this, "Membaca avatar ${site.name}…",
+                                Toast.LENGTH_SHORT).show()
+                            akunWeb?.bacaAvatarSekarang { ok ->
+                                Toast.makeText(this,
+                                    if (ok) "Avatar ${site.name} terbaca dari halaman"
+                                    else "Avatar tidak ketemu di halaman, logo bawaan tetap dipakai",
+                                    Toast.LENGTH_LONG).show()
+                                if (ok) renderList()
+                            }
+                        } else {
+                            Toast.makeText(this,
+                                "Buka akun ${site.name} dulu, avatar dibaca dari halamannya",
+                                Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    "Hapus avatar manual" -> {
+                        AvatarStore.hapusManual(this, site.id)
+                        renderList()
+                        Toast.makeText(this,
+                            "Avatar manual ${site.name} dihapus, kembali ke avatar halaman/logo bawaan",
+                            Toast.LENGTH_LONG).show()
+                    }
                     "Sematkan di atas", "Lepas sematan" -> {
                         site.disematkan = !site.disematkan
                         SiteStore.save(this, sites); renderList()
@@ -936,6 +1006,7 @@ class MainActivity : AppCompatActivity() {
                 sites.removeAll { it.id == site.id }
                 SiteStore.save(this, sites)
                 SiteActivity.clearProfile(this, site.id)
+                AvatarStore.hapusSemua(this, site.id)
                 renderList()
                 Toast.makeText(this, "Akun dihapus", Toast.LENGTH_SHORT).show()
             }

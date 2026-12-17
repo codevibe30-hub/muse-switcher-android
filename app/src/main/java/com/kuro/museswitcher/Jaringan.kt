@@ -184,6 +184,7 @@ object Jaringan {
             .put("skill", skillArr)
             .put("grup", grupArr)
             .put("notebook", FiturStore.getNotebook(ctx))
+            .put("avatar", AvatarStore.untukCadangan(ctx, akun))
             .toString(2)
     }
 
@@ -202,6 +203,8 @@ object Jaringan {
             semua.add(salinan)
             val cookieJson = cookiePerAkun.optJSONObject(idLama)
             if (cookieJson != null) cookieTerpasang += imporCookie(salinan, cookieJson.toString())
+            AvatarStore.pulihkan(ctx, salinan.id,
+                root.optJSONObject("avatar")?.optJSONObject(idLama))
         }
         SiteStore.save(ctx, semua)
         var skillMasuk = 0

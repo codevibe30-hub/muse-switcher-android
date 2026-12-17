@@ -17,8 +17,8 @@ android {
         applicationId = "com.kuro.museswitcher"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1000004
-        versionName = "1.3.0"
+        versionCode = 1000005
+        versionName = "1.3.1"
         @Suppress("DEPRECATION")
         resConfigs("in", "en")
         ndk {

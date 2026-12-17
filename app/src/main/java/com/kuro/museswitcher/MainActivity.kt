@@ -154,6 +154,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Menu dari halaman Pengaturan yang aksinya hidup di dashboard. */
+    private val bukaPengaturan = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { hasil ->
+        when (hasil.data?.getStringExtra("aksi")) {
+            "tambah_akun" -> showSiteSheet(null)
+            "smart" -> smartSwitch()
+            "cari" -> cariAkun()
+            "cadangan" -> showCadangan()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -256,24 +268,21 @@ class MainActivity : AppCompatActivity() {
                 if (primer) Color.WHITE else Design.TEXT_SUB, Typeface.BOLD).apply {
                 background = if (primer) Design.primaryButton(this@MainActivity)
                     else Design.pill(this@MainActivity, Design.GLASS_FILL_SOFT)
-                setPadding(dp(2f), dp(8f), dp(2f), dp(8f))
+                setPadding(dp(2f), dp(11f), dp(2f), dp(11f))
                 isClickable = true
                 setOnClickListener { aksi() }
                 val p = LinearLayout.LayoutParams(-1, -2)
-                p.topMargin = dp(6f)
+                p.topMargin = dp(10f)
                 layoutParams = p
             })
         }
-        menuSidebar("+ Akun", primer = true) { showSiteSheet(null) }
-        menuSidebar("Smart") { smartSwitch() }
-        menuSidebar("Cari") { cariAkun() }
-        menuSidebar("Catatan") { startActivity(Intent(this, NotebookActivity::class.java)) }
-        menuSidebar("Grup") { startActivity(Intent(this, GrupActivity::class.java)) }
-        menuSidebar("Skill") { startActivity(Intent(this, SkillActivity::class.java)) }
-        menuSidebar("Cadangan") { showCadangan() }
-        menuSidebar("Atur") { startActivity(Intent(this, PengaturanActivity::class.java)) }
-        sidebar.addView(Design.centerText(this, "v1.3.0", 9.5f, Design.TEXT_MUTED)
-            .apply { setPadding(0, dp(8f), 0, 0) })
+        // Sidebar hanya akun + Atur (v1.3.1): semua menu lain pindah
+        // ke dalam halaman Pengaturan.
+        menuSidebar("Atur", primer = true) {
+            bukaPengaturan.launch(Intent(this, PengaturanActivity::class.java))
+        }
+        sidebar.addView(Design.centerText(this, "v1.3.1", 9.5f, Design.TEXT_MUTED)
+            .apply { setPadding(0, dp(12f), 0, 0) })
         root.addView(sidebar, LinearLayout.LayoutParams(dp(86f), -1))
 
         // ---------- Isi utama: webview akun terpilih ----------

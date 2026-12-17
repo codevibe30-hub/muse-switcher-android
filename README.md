@@ -40,6 +40,9 @@ Fungsi Diehao asli yang belum bisa di Android ini: chat native protokol
 langsung, Computer Use, ekstensi Chrome/Edge, kanal WeChat/QQ, dan
 proxy pool sing-box penuh.
 
+Tampilan v1.3.1: sidebar hanya berisi akun dan tombol Atur; semua
+menu lain (+ Tambah Akun, Smart Switch, Cari, Catatan, Grup, Skill,
+Cadangan) pindah ke dalam halaman Pengaturan.
 Tampilan v1.3.0: struktur dan rasa Diehao asli Liquid Glass terang —
 panel kaca melayang di atas latar ambient, radius besar, tepi specular
 putih — dengan palet ivory/kobalt desktop Muse Switcher sebagai aksen.

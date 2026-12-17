@@ -80,6 +80,26 @@ class PengaturanActivity : AppCompatActivity() {
         })
         isi.addView(Design.text(this, "Pengaturan", 20f, Design.TEXT_MAIN, Typeface.BOLD))
 
+        // ---- Menu: pindahan dari sidebar (v1.3.1) ----
+        isi.addView(judulBagian("Menu"))
+        fun aksiDashboard(aksi: String) {
+            setResult(RESULT_OK, android.content.Intent().putExtra("aksi", aksi))
+            finish()
+        }
+        isi.addView(tombol("+ Tambah Akun") { aksiDashboard("tambah_akun") })
+        isi.addView(tombol("Smart Switch ke kuota terbanyak") { aksiDashboard("smart") })
+        isi.addView(tombol("Cari Akun") { aksiDashboard("cari") })
+        isi.addView(tombol("Catatan") {
+            startActivity(android.content.Intent(this, NotebookActivity::class.java))
+        })
+        isi.addView(tombol("Grup Chat") {
+            startActivity(android.content.Intent(this, GrupActivity::class.java))
+        })
+        isi.addView(tombol("Skill") {
+            startActivity(android.content.Intent(this, SkillActivity::class.java))
+        })
+        isi.addView(tombol("Cadangan akun") { aksiDashboard("cadangan") })
+
         // ---- Umum: notifikasi, keep-alive, urutan akun ----
         isi.addView(judulBagian("Umum"))
         isi.addView(saklar("Suara notifikasi akun",

@@ -82,6 +82,11 @@ class AkunWebView(
     private var stopTerlihatSejak: Long = 0L
     /** Sidik pesan terakhir saat agent mulai jalan; pembanding anti-palsu. */
     private var sidikAwalJalan: String = ""
+    /** Kapan akun ini mulai dimuat; dasar masa tenang anti-spam v1.3.8. */
+    private var mulaiPada: Long = 0L
+    /** Sidik kartu persetujuan terakhir yang diklik + waktunya. */
+    private var kartuTerakhirKlik: String = ""
+    private var waktuKlikTerakhir: Long = 0L
 
     companion object {
         fun berkasSnapshot(ctx: Context, akunId: String) =
@@ -143,6 +148,21 @@ class AkunWebView(
     fun mulai(muatUrl: Boolean = true) {
         if (sudahDimulai) { aktifkan(); return }
         sudahDimulai = true
+        mulaiPada = System.currentTimeMillis()
+        // Anti-spam v1.3.8: sesudah masa tenang 2 menit, backlog
+        // persetujuan otomatis saat aplikasi/akun baru dibuka hanya
+        // diringkas jadi maksimal 1 notifikasi per akun (atau diam
+        // bila tidak ada backlog / batas 10 menit belum lewat).
+        penangan.postDelayed({
+            if (!dihancurkan) {
+                val jumlah = Notifikasi.ringkasanSetujuOtomatis(activity, akun.id)
+                if (jumlah > 0) beriTahu(
+                    "Persetujuan otomatis",
+                    "Akun ${akun.name}: $jumlah permintaan disetujui sendiri",
+                    jenis = "setuju_otomatis"
+                )
+            }
+        }, 125000)
         if (aktif) terakhirAktif = System.currentTimeMillis()
         PantauService.pakai(activity)
         terapkanProksi(akun.proxy)
@@ -467,7 +487,18 @@ class AkunWebView(
             "function cocok(daftar){for(var i=0;i<tombol.length;i++){var t=label(tombol[i]);" +
             "if(t&&t.length<60&&terlihat(tombol[i])){for(var j=0;j<daftar.length;j++)" +
             "if(t===daftar[j]||t.indexOf(daftar[j])===0)return daftar[j];}}return '';}" +
-            "return JSON.stringify({setuju:cocok(kataSetuju),tolak:cocok(kataTolak)," +
+            // Sidik kartu: teks wadah di sekitar tombol setuju, supaya
+            // kartu yang sama tidak diklik/dihitung berulang (v1.3.8).
+            "function sidikKartu(){for(var i=0;i<tombol.length;i++){var t=label(tombol[i]);" +
+            "if(!t||t.length>=60||!terlihat(tombol[i]))continue;" +
+            "var cocokSetuju=false;for(var j=0;j<kataSetuju.length;j++)" +
+            "if(t===kataSetuju[j]||t.indexOf(kataSetuju[j])===0)cocokSetuju=true;" +
+            "if(!cocokSetuju)continue;var el=tombol[i];" +
+            "for(var naik=0;naik<6&&el.parentElement;naik++){el=el.parentElement;" +
+            "var teks=(el.innerText||'').replace(/\\s+/g,' ').trim();" +
+            "if(teks.length>=20)return teks.slice(0,160).toLowerCase();}" +
+            "return t;}return '';}" +
+            "return JSON.stringify({setuju:cocok(kataSetuju),tolak:cocok(kataTolak),kartu:sidikKartu()," +
             "judul:(document.title||'').slice(0,120),stop:cocok(['stop','berhenti','hentikan','stop generating'])});})();"
         view.evaluateJavascript(js) { hasil ->
             if (dihancurkan) return@evaluateJavascript
@@ -484,17 +515,33 @@ class AkunWebView(
                 return@evaluateJavascript
             }
             if (akun.persetujuanOtomatis) {
+                // Anti-spam v1.3.8 (8 notifikasi menumpuk begitu
+                // aplikasi dibuka): dedupe di sumber + batas laju murni
+                // waktu + masa tenang backlog saat akun baru dimuat.
+                val sekarangKlik = System.currentTimeMillis()
+                val kartu = o.optString("kartu")
+                // Kartu yang sama baru saja diklik: jangan klik lagi
+                // tiap poll 2 detik; beri waktu halaman bereaksi.
+                // Lewat 15 detik boleh klik ulang (klik pertama mungkin
+                // gagal), tapi tidak dihitung/dinotifikasi dua kali.
+                if (kartu.isNotBlank() && kartu == kartuTerakhirKlik &&
+                    sekarangKlik - waktuKlikTerakhir < 15000L
+                ) return@evaluateJavascript
+                kartuTerakhirKlik = kartu
+                waktuKlikTerakhir = sekarangKlik
                 klikTombol(view, setuju = true)
-                // Klik boleh berulang sampai tombol hilang, tapi
-                // notifikasinya jangan: maks sekali per menit per akun.
-                if (Notifikasi.klaimKejadian(
-                        activity, "setuju_otomatis_" + akun.id,
-                        o.optString("judul"), 60000L
+                if (Notifikasi.klaimKartuSetuju(activity, akun.id, kartu)) {
+                    val masaTenang = mulaiPada > 0L &&
+                        sekarangKlik - mulaiPada < 120000L
+                    val jumlah = Notifikasi.catatSetujuOtomatis(
+                        activity, akun.id, masaTenang
                     )
-                ) beriTahu(
-                    "Persetujuan otomatis",
-                    "Akun ${akun.name}: permintaan disetujui sendiri"
-                )
+                    if (jumlah > 0) beriTahu(
+                        "Persetujuan otomatis",
+                        "Akun ${akun.name}: $jumlah permintaan disetujui sendiri",
+                        jenis = "setuju_otomatis"
+                    )
+                }
                 return@evaluateJavascript
             }
             // Persetujuan menunggu WAJIB diberitahukan walau relay mati.
@@ -948,7 +995,7 @@ class AkunWebView(
         }
     }
 
-    private fun beriTahu(judul: String, isi: String) {
-        Notifikasi.kirim(activity, judul, isi, akun.id)
+    private fun beriTahu(judul: String, isi: String, jenis: String? = null) {
+        Notifikasi.kirim(activity, judul, isi, akun.id, jenis)
     }
 }

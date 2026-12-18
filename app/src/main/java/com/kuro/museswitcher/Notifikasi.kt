@@ -70,6 +70,90 @@ object Notifikasi {
         return true
     }
 
+    /**
+     * Anti-spam persetujuan otomatis (v1.3.8, screenshot Baginda Raja
+     * 2026-12-18 09:03: 8 notifikasi menumpuk begitu aplikasi dibuka).
+     * Akar masalah v1.3.7: batas 1/menit memakai judul halaman sebagai
+     * sidik di klaimKejadian — judul berubah-ubah antar-poll, jadi
+     * klaim selalu lolos dan notifikasi ditembakkan tiap 2 detik.
+     * Sekarang batas lajunya murni waktu, tanpa sidik: maksimal 1
+     * notifikasi persetujuan otomatis per akun per 10 menit.
+     *
+     * Selama masa tenang sesudah akun dimuat (backlog persetujuan lama
+     * yang tertunda saat aplikasi dibuka), persetujuan tetap diklik
+     * tapi TIDAK diberitahukan satu-satu; hanya dihitung. Sesudah masa
+     * tenang, ringkasanSetujuOtomatis mengirim maksimal 1 ringkasan.
+     *
+     * Mengembalikan jumlah persetujuan yang harus diberitahukan
+     * sekarang (0 = diam).
+     */
+    @Synchronized
+    fun catatSetujuOtomatis(ctx: Context, akunId: String, masaTenang: Boolean): Int {
+        val p = prefs(ctx)
+        val jumlah = p.getInt("setuju_jumlah_$akunId", 0) + 1
+        val sekarang = System.currentTimeMillis()
+        val terakhirNotif = p.getLong("setuju_notif_waktu_$akunId", 0L)
+        if (masaTenang || sekarang - terakhirNotif < 600_000L) {
+            p.edit().putInt("setuju_jumlah_$akunId", jumlah).apply()
+            return 0
+        }
+        p.edit()
+            .putInt("setuju_jumlah_$akunId", 0)
+            .putLong("setuju_notif_waktu_$akunId", sekarang)
+            .apply()
+        return jumlah
+    }
+
+    /**
+     * Ringkasan backlog sesudah masa tenang berakhir: maksimal 1
+     * notifikasi per akun, tetap tunduk batas 1 per 10 menit.
+     * Mengembalikan jumlah yang diberitahukan (0 = tidak ada/diam).
+     */
+    @Synchronized
+    fun ringkasanSetujuOtomatis(ctx: Context, akunId: String): Int {
+        val p = prefs(ctx)
+        val jumlah = p.getInt("setuju_jumlah_$akunId", 0)
+        if (jumlah <= 0) return 0
+        val sekarang = System.currentTimeMillis()
+        val terakhirNotif = p.getLong("setuju_notif_waktu_$akunId", 0L)
+        if (sekarang - terakhirNotif < 600_000L) return 0
+        p.edit()
+            .putInt("setuju_jumlah_$akunId", 0)
+            .putLong("setuju_notif_waktu_$akunId", sekarang)
+            .apply()
+        return jumlah
+    }
+
+    /**
+     * Dedupe kartu persetujuan di sumbernya: kartu yang sama (sidik =
+     * teks kartu di sekitar tombol setuju) hanya dihitung sekali dalam
+     * 10 menit per akun, walau probe melihatnya berulang tiap 2 detik
+     * atau dari dua webview akun yang sama. Menyimpan beberapa sidik
+     * terakhir supaya kartu bergantian tidak saling menimpa dedupe.
+     */
+    @Synchronized
+    fun klaimKartuSetuju(ctx: Context, akunId: String, sidik: String): Boolean {
+        if (sidik.isBlank()) return true
+        val p = prefs(ctx)
+        val kunci = "setuju_kartu_$akunId"
+        val sekarang = System.currentTimeMillis()
+        val entri = (p.getString(kunci, "") ?: "")
+            .split("\n").filter { it.isNotBlank() }
+            .mapNotNull {
+                val potong = it.lastIndexOf('|')
+                if (potong <= 0) null
+                else it.substring(0, potong) to
+                    (it.substring(potong + 1).toLongOrNull() ?: 0L)
+            }
+            .filter { sekarang - it.second < 600_000L }
+        if (entri.any { it.first == sidik }) return false
+        val baru = (entri + (sidik to sekarang)).takeLast(20)
+        p.edit().putString(
+            kunci, baru.joinToString("\n") { "${it.first}|${it.second}" }
+        ).apply()
+        return true
+    }
+
     private fun catat(ctx: Context, teks: String) {
         prefs(ctx).edit()
             .putString("terakhir", teks)
@@ -104,7 +188,10 @@ object Notifikasi {
      * Kirim notifikasi akun. Mengembalikan true bila benar-benar diserahkan
      * ke sistem; false bila izin belum ada atau sistem menolak.
      */
-    fun kirim(ctx: Context, judul: String, isi: String, akunId: String? = null): Boolean {
+    fun kirim(
+        ctx: Context, judul: String, isi: String, akunId: String? = null,
+        jenis: String? = null
+    ): Boolean {
         if (!izinDiberikan(ctx)) {
             catat(ctx, "GAGAL kirim \"$judul\": izin notifikasi belum diberikan")
             return false
@@ -135,11 +222,17 @@ object Notifikasi {
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setDefaults(NotificationCompat.DEFAULT_VIBRATE)
+                // Persetujuan otomatis: pembaruan notifikasi yang sama
+                // tidak membunyikan/menggetarkan lagi (anti-spam v1.3.8).
+                // Jenis lain (persetujuan menunggu, agent selesai)
+                // tetap bergetar seperti sebelumnya.
+                .setOnlyAlertOnce(jenis == "setuju_otomatis")
                 .build()
-            // ID stabil per akun+judul: notifikasi baru akun yang sama
-            // MENGGANTI yang lama di bilah, bukan menumpuk tiga-tiga.
+            // ID stabil per akun+jenis (cadangan akun+judul): notifikasi
+            // baru akun yang sama MENGGANTI yang lama di bilah, bukan
+            // menumpuk. Satu notifikasi per akun per jenis, selalu.
             val idNotif = if (akunId != null)
-                ("notif_${akunId}_$judul").hashCode() and 0x7fffffff
+                ("notif_${akunId}_${jenis ?: judul}").hashCode() and 0x7fffffff
             else idBerikut.incrementAndGet()
             nm.notify(idNotif, notif)
             catat(ctx, "terkirim \"$judul\"")
